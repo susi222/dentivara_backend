@@ -1,0 +1,145 @@
+import { z } from "zod";
+import type { Prisma } from "../generated/prisma/client";
+
+/** Users per page of the admin list. */
+export const ADMIN_PAGE_SIZE = 20;
+
+const EXAM_STATUSES = [
+  "not_started",
+  "preparing",
+  "scheduled",
+  "done",
+] as const;
+
+export const READINESS_RANGES = {
+  "0-24": [0, 24],
+  "25-49": [25, 49],
+  "50-74": [50, 74],
+  "75-100": [75, 100],
+} as const;
+
+export const USER_SORTS = [
+  "newest",
+  "oldest",
+  "name",
+  "readiness_high",
+  "readiness_low",
+  "last_active",
+] as const;
+export type UserSort = (typeof USER_SORTS)[number];
+
+/** GET /api/admin/users query: search, filters, sort and page. */
+export const userListQuery = z.object({
+  q: z.string().max(100).optional(),
+  page: z.coerce.number().int().min(1).max(10_000).optional(),
+  state: z.string().max(40).optional(),
+  readiness: z
+    .enum(Object.keys(READINESS_RANGES) as [keyof typeof READINESS_RANGES])
+    .optional(),
+  inbde: z.enum(EXAM_STATUSES).optional(),
+  toefl: z.enum(EXAM_STATUSES).optional(),
+  applying: z.enum(["yes", "no"]).optional(),
+  joined: z.enum(["7", "30", "90"]).optional(),
+  status: z.enum(["active", "suspended", "closing"]).optional(),
+  sort: z.enum(USER_SORTS).optional(),
+});
+export type UserListOptions = z.infer<typeof userListQuery>;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The filters the database can apply (everything except readiness, which is worked out). */
+export function userWhere(
+  options: UserListOptions,
+  now = new Date(),
+): Prisma.UserWhereInput {
+  const q = options.q?.trim();
+  return {
+    // Applicants only: admin accounts are listed on the Admins page.
+    role: "user",
+    ...(q && {
+      OR: [
+        { firstName: { contains: q, mode: "insensitive" } },
+        { lastName: { contains: q, mode: "insensitive" } },
+        { email: { contains: q, mode: "insensitive" } },
+      ],
+    }),
+    ...(options.state && { state: options.state }),
+    ...(options.inbde && { inbdeStatus: options.inbde }),
+    ...(options.toefl && { toeflStatus: options.toefl }),
+    ...(options.applying === "yes" && { appliedSchools: { some: {} } }),
+    ...(options.applying === "no" && { appliedSchools: { none: {} } }),
+    ...(options.status === "active" && {
+      suspendedAt: null,
+      deletionRequestedAt: null,
+    }),
+    ...(options.status === "suspended" && { suspendedAt: { not: null } }),
+    // Closed by the applicant, waiting to be deleted for good.
+    ...(options.status === "closing" && {
+      deletionRequestedAt: { not: null },
+    }),
+    ...(options.joined && {
+      createdAt: {
+        gte: new Date(now.getTime() - Number(options.joined) * DAY_MS),
+      },
+    }),
+  };
+}
+
+type Sortable = {
+  createdAt: Date;
+  lastLoginAt: Date | null;
+  profile: { firstName: string; lastName: string; email: string };
+  readiness: { percent: number };
+};
+
+/**
+ * The readiness filter, the sort and the page, applied to the users that passed the database
+ * filters. Ties keep the newest first.
+ */
+export function pageOfUsers<T extends Sortable>(
+  users: T[],
+  options: UserListOptions,
+): { users: T[]; total: number; page: number; pageSize: number } {
+  const sorted = sortedUsers(users, options);
+  const page = options.page ?? 1;
+  const start = (page - 1) * ADMIN_PAGE_SIZE;
+  return {
+    users: sorted.slice(start, start + ADMIN_PAGE_SIZE),
+    total: sorted.length,
+    page,
+    pageSize: ADMIN_PAGE_SIZE,
+  };
+}
+
+/** The readiness filter and the sort, without paging (the download uses every row). */
+export function sortedUsers<T extends Sortable>(
+  users: T[],
+  options: UserListOptions,
+): T[] {
+  const range = options.readiness ? READINESS_RANGES[options.readiness] : null;
+  const matching = range
+    ? users.filter(
+        (u) =>
+          u.readiness.percent >= range[0] && u.readiness.percent <= range[1],
+      )
+    : users;
+
+  const newest = (a: T, b: T) => b.createdAt.getTime() - a.createdAt.getTime();
+  const name = (u: T) =>
+    `${u.profile.firstName} ${u.profile.lastName}`.trim().toLowerCase() ||
+    u.profile.email;
+  const compare: Record<UserSort, (a: T, b: T) => number> = {
+    newest,
+    oldest: (a, b) => -newest(a, b),
+    name: (a, b) => name(a).localeCompare(name(b)) || newest(a, b),
+    readiness_high: (a, b) =>
+      b.readiness.percent - a.readiness.percent || newest(a, b),
+    readiness_low: (a, b) =>
+      a.readiness.percent - b.readiness.percent || newest(a, b),
+    // Never signed in goes last.
+    last_active: (a, b) =>
+      (b.lastLoginAt?.getTime() ?? 0) - (a.lastLoginAt?.getTime() ?? 0) ||
+      newest(a, b),
+  };
+  return [...matching].sort(compare[options.sort ?? "newest"]);
+}

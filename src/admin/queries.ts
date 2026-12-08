@@ -1,0 +1,272 @@
+import { listApplications } from "../applications/queries";
+import { getPrisma } from "../db";
+import type { Prisma, Role } from "../generated/prisma/client";
+import { termsUpToDate } from "../legal/terms";
+import { profileSelect } from "../profile/select";
+import { preparationReadiness } from "../readiness/calculate";
+
+import { deletionDate } from "../account/deletion";
+import { hashPassword } from "../auth/password";
+import { eraseFromActivityLog } from "../audit/privacy";
+import {
+  pageOfUsers,
+  sortedUsers,
+  userWhere,
+  type UserListOptions,
+} from "./list-options";
+
+/**
+ * Exactly what the user entered on their Profile page (profileSelect, never the password
+ * hash), plus their account details.
+ */
+const adminUserSelect = {
+  id: true,
+  role: true,
+  createdAt: true,
+  updatedAt: true,
+  lastLoginAt: true,
+  suspendedAt: true,
+  deletionRequestedAt: true,
+  termsAcceptedAt: true,
+  termsVersion: true,
+  ...profileSelect,
+  _count: { select: { savedSchools: true, appliedSchools: true } },
+} as const satisfies Prisma.UserSelect;
+
+type AdminUserRow = Prisma.UserGetPayload<{ select: typeof adminUserSelect }>;
+
+function toAdminUser({ _count, ...user }: AdminUserRow) {
+  const {
+    id,
+    role,
+    createdAt,
+    updatedAt,
+    lastLoginAt,
+    suspendedAt,
+    deletionRequestedAt,
+    termsAcceptedAt,
+    termsVersion,
+    ...profile
+  } = user;
+  return {
+    id,
+    role,
+    createdAt,
+    updatedAt,
+    lastLoginAt,
+    suspendedAt,
+    // The applicant deleted their account: closed, and deleted for good on deleteOn.
+    deleteOn: deletionRequestedAt ? deletionDate(deletionRequestedAt) : null,
+    termsAcceptedAt,
+    termsVersion,
+    termsUpToDate: termsUpToDate({ role, termsVersion }),
+    profile,
+    readiness: preparationReadiness(profile),
+    savedCount: _count.savedSchools,
+    applicationCount: _count.appliedSchools,
+  };
+}
+
+export type AdminUser = ReturnType<typeof toAdminUser>;
+
+/** A page of applicants: search, filters, sort and page (see list-options.ts). */
+export async function listUsers(options: UserListOptions) {
+  // Readiness is worked out, not stored, so its filter and sort run here, after the database
+  // filters. Fine for thousands of applicants.
+  const rows = await getPrisma().user.findMany({
+    where: userWhere(options),
+    select: adminUserSelect,
+  });
+  return pageOfUsers(rows.map(toAdminUser), options);
+}
+
+/** Every matching applicant, sorted, for the CSV download. */
+export async function exportUsers(options: UserListOptions) {
+  const rows = await getPrisma().user.findMany({
+    where: userWhere(options),
+    select: adminUserSelect,
+  });
+  return sortedUsers(rows.map(toAdminUser), options);
+}
+
+/** One applicant's full profile and their applications, or null if there is no such applicant. */
+export async function getUser(id: string) {
+  const row = await getPrisma().user.findFirst({
+    where: { id, role: "user" },
+    select: adminUserSelect,
+  });
+  if (!row) return null;
+  return { user: toAdminUser(row), applications: await listApplications(id) };
+}
+
+/** Admin and super admin accounts, super admins first, then by name. */
+export async function listStaff() {
+  return getPrisma().user.findMany({
+    where: { role: { in: ["admin", "super_admin"] } },
+    orderBy: [{ role: "desc" }, { firstName: "asc" }],
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      role: true,
+      createdAt: true,
+      lastLoginAt: true,
+      suspendedAt: true,
+    },
+  });
+}
+
+export type StaffMember = Awaited<ReturnType<typeof listStaff>>[number];
+
+/** Creates an admin account. Null when the email is already used by any account. */
+export async function createAdmin(data: {
+  firstName: string;
+  lastName: string;
+  email: string;
+  password: string;
+}): Promise<StaffMember | null> {
+  const prisma = getPrisma();
+  const existing = await prisma.user.findUnique({
+    where: { email: data.email },
+    select: { id: true },
+  });
+  if (existing) return null;
+  return prisma.user.create({
+    data: {
+      firstName: data.firstName,
+      lastName: data.lastName,
+      email: data.email,
+      passwordHash: await hashPassword(data.password),
+      role: "admin",
+    },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      role: true,
+      createdAt: true,
+      lastLoginAt: true,
+      suspendedAt: true,
+    },
+  });
+}
+
+/** The role of an account, or null if there is no such account. */
+export async function userRole(id: string): Promise<Role | null> {
+  const row = await getPrisma().user.findUnique({
+    where: { id },
+    select: { role: true },
+  });
+  return row?.role ?? null;
+}
+
+/** Deletes an admin account and its sessions; returns who it was. */
+export async function deleteAdmin(id: string) {
+  return getPrisma().user.delete({
+    where: { id },
+    select: { id: true, firstName: true, lastName: true, email: true },
+  });
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Figures for the top of the admin Users page, across all applicants: how many there are and how
+ * many joined this week, how many signed in during the last 24 hours (lastLoginAt), how many are applying to
+ * at least one school, and their average preparation readiness.
+ */
+export async function adminStats(now = new Date()) {
+  const prisma = getPrisma();
+  const applicant = { role: "user" } as const;
+  const [applicants, newThisWeek, signedInToday, applying, profiles] =
+    await Promise.all([
+      prisma.user.count({ where: applicant }),
+      prisma.user.count({
+        where: {
+          ...applicant,
+          createdAt: { gte: new Date(now.getTime() - 7 * DAY_MS) },
+        },
+      }),
+      prisma.user.count({
+        where: {
+          ...applicant,
+          lastLoginAt: { gte: new Date(now.getTime() - DAY_MS) },
+        },
+      }),
+      prisma.user.count({
+        where: { ...applicant, appliedSchools: { some: {} } },
+      }),
+      prisma.user.findMany({ where: applicant, select: profileSelect }),
+    ]);
+  const averageReadiness = profiles.length
+    ? Math.round(
+        profiles.reduce((sum, p) => sum + preparationReadiness(p).percent, 0) /
+          profiles.length,
+      )
+    : 0;
+  return { applicants, newThisWeek, signedInToday, applying, averageReadiness };
+}
+
+/** Who an account belongs to, for the account actions; null if there is no such account. */
+export async function accountSummary(id: string) {
+  return getPrisma().user.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      role: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      suspendedAt: true,
+    },
+  });
+}
+
+/** Blocks sign-in and ends every session of the account. */
+export async function suspendAccount(id: string) {
+  const prisma = getPrisma();
+  await prisma.$transaction([
+    prisma.user.update({ where: { id }, data: { suspendedAt: new Date() } }),
+    prisma.session.deleteMany({ where: { userId: id } }),
+  ]);
+}
+
+export async function reactivateAccount(id: string) {
+  await getPrisma().user.update({
+    where: { id },
+    data: { suspendedAt: null },
+  });
+}
+
+/** Sets a new password and ends every session, so only the new password works. */
+export async function resetPassword(id: string, password: string) {
+  const prisma = getPrisma();
+  const passwordHash = await hashPassword(password);
+  await prisma.$transaction([
+    prisma.user.update({ where: { id }, data: { passwordHash } }),
+    prisma.session.deleteMany({ where: { userId: id } }),
+  ]);
+}
+
+/**
+ * Deletes the account and everything that belongs to it. For an applicant, their name and
+ * email are also removed from the activity log (staff keep theirs, as a record of who did what).
+ */
+export async function deleteAccount(account: {
+  id: string;
+  email: string;
+  role: Role;
+}) {
+  const { id } = account;
+  const prisma = getPrisma();
+  await prisma.$transaction([
+    ...(account.role === "user" ? eraseFromActivityLog(prisma, account) : []),
+    prisma.session.deleteMany({ where: { userId: id } }),
+    prisma.savedSchool.deleteMany({ where: { userId: id } }),
+    prisma.appliedSchool.deleteMany({ where: { userId: id } }),
+    prisma.interviewPrepProgress.deleteMany({ where: { userId: id } }),
+    prisma.user.delete({ where: { id } }),
+  ]);
+}

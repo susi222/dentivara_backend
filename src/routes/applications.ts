@@ -1,0 +1,81 @@
+import { Router } from "express";
+import { z } from "zod";
+import {
+  addApplication,
+  applicationUpdateSchema,
+  listApplications,
+  readinessForSchool,
+  removeApplication,
+  updateApplication,
+} from "../applications/queries";
+import { requireAuth, signedInUserId } from "../auth/require-auth";
+
+const SLUG = /^[a-z0-9-]{1,120}$/;
+const NOT_FOUND = { error: "School not found." };
+
+export const applicationsRouter = Router();
+applicationsRouter.use(requireAuth);
+
+/** GET /api/applications - the user's applications, each with its readiness status. */
+applicationsRouter.get("/", async (_req, res) => {
+  const applications = await listApplications(signedInUserId(res));
+  res.json({ count: applications.length, applications });
+});
+
+/** PUT /api/applications/:slug - adds a school to the user's applications. Repeating it is harmless. */
+applicationsRouter.put("/:slug", async (req, res) => {
+  const { slug } = req.params;
+  if (!SLUG.test(slug) || !(await addApplication(signedInUserId(res), slug))) {
+    res.status(404).json(NOT_FOUND);
+    return;
+  }
+  res.status(204).end();
+});
+
+/**
+ * PATCH /api/applications/:slug - ticks application steps or records the decision.
+ * 204 | 400 { errors } | 404 when the school is not in the user's applications.
+ */
+applicationsRouter.patch("/:slug", async (req, res) => {
+  const { slug } = req.params;
+  const parsed = applicationUpdateSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
+    return;
+  }
+  if (
+    !SLUG.test(slug) ||
+    !(await updateApplication(signedInUserId(res), slug, parsed.data))
+  ) {
+    res.status(404).json({ error: "This school is not in your applications." });
+    return;
+  }
+  res.status(204).end();
+});
+
+/** DELETE /api/applications/:slug - removes a school from the user's applications. */
+applicationsRouter.delete("/:slug", async (req, res) => {
+  const { slug } = req.params;
+  if (!SLUG.test(slug)) {
+    res.status(404).json(NOT_FOUND);
+    return;
+  }
+  await removeApplication(signedInUserId(res), slug);
+  res.status(204).end();
+});
+
+export const readinessRouter = Router();
+readinessRouter.use(requireAuth);
+
+/** GET /api/readiness/:slug - readiness for one school and the user's application, if any. */
+readinessRouter.get("/:slug", async (req, res) => {
+  const { slug } = req.params;
+  const result = SLUG.test(slug)
+    ? await readinessForSchool(signedInUserId(res), slug)
+    : null;
+  if (!result) {
+    res.status(404).json(NOT_FOUND);
+    return;
+  }
+  res.json(result);
+});

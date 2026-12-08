@@ -1,0 +1,270 @@
+// Domain models are added phase by phase. DentalSchool holds the dental school dataset
+// (prisma/data/dental_schools.csv), loaded by `npm run db:seed`.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  super_admin
+  admin
+  user
+  doctor_instructor
+  general_instructor
+}
+
+enum Gender {
+  female
+  male
+  non_binary
+  prefer_not_to_say
+}
+
+/// Progress on an exam: not started, studying, booked, or passed / taken.
+enum ExamStatus {
+  not_started
+  preparing
+  scheduled
+  done
+}
+
+enum EvaluationStatus {
+  not_started
+  in_progress
+  completed
+}
+
+/// A document (resume, statement of purpose): not started, being written, or reviewed and final.
+enum DocumentStatus {
+  not_started
+  drafting
+  reviewed
+}
+
+enum Decision {
+  accepted
+  rejected
+  waitlisted
+}
+
+/// An applicant. Profile fields are optional and edited on the Profile page; the readiness
+/// status is calculated from them when needed (backend/src/readiness), never stored.
+model User {
+  id                  String                  @id @default(cuid())
+  email               String                  @unique
+  firstName           String
+  lastName            String
+  // bcrypt hash only; the plain-text password is never stored.
+  passwordHash        String
+  role                Role                    @default(user)
+  phone               String?
+  // U.S. state of residence, or "Outside the U.S."
+  state               String?
+  // Time zone for interviews and deadlines: ET, CT, MT, PT, AKT, HT, AT or "outside".
+  timeZone            String?
+  gender              Gender?
+  // Board exams: INBDE, or the older NBDE Part I and II; DAT for the few schools that ask for it.
+  inbdeStatus         ExamStatus              @default(not_started)
+  nbdePassed          Boolean                 @default(false)
+  datPassed           Boolean                 @default(false)
+  toeflStatus         ExamStatus              @default(not_started)
+  // TOEFL iBT total (0-120) and/or the new 1-6 band score, whichever the applicant has.
+  toeflIbtScore       Int?
+  toeflBandScore      Float?
+  // Credential evaluations of the dental degree, kept separately because schools accept ECE,
+  // WES or either; each has its own U.S. GPA (0-4).
+  eceStatus           EvaluationStatus        @default(not_started)
+  eceGpa              Float?
+  wesStatus           EvaluationStatus        @default(not_started)
+  wesGpa              Float?
+  resumeStatus        DocumentStatus          @default(not_started)
+  sopStatus           DocumentStatus          @default(not_started)
+  // Letters of recommendation received so far.
+  lettersCount        Int                     @default(0)
+  // Each part of the profile entered and checked in the CAAPID application.
+  caapidBoard         Boolean                 @default(false)
+  caapidToefl         Boolean                 @default(false)
+  caapidCredential    Boolean                 @default(false)
+  caapidDocuments     Boolean                 @default(false)
+  // When the user last agreed to the Terms of Service and Privacy Policy (at sign-up, or again
+  // after an important change). Null: signed up before consent was asked for.
+  termsAcceptedAt     DateTime?
+  // Which version they agreed to (TERMS_VERSION in src/legal/terms.ts). Null: none yet.
+  termsVersion        String?
+  // When the user last signed in (sign-up counts); set on every login. Null: before this was kept.
+  lastLoginAt         DateTime?
+  // Set by a super admin to block sign-in (null: active). Suspending also ends every session.
+  suspendedAt         DateTime?
+  // When the applicant asked to delete their account (null: not asked). The account is closed
+  // at once and deleted permanently DELETION_GRACE_DAYS later (src/account/deletion.ts);
+  // signing in before then cancels it.
+  deletionRequestedAt DateTime?
+  sessions            Session[]
+  savedSchools        SavedSchool[]
+  appliedSchools      AppliedSchool[]
+  interviewPrep       InterviewPrepProgress[]
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+}
+
+// Login sessions. The browser cookie holds a random token; only its SHA-256 hash is stored,
+// so a leaked table cannot be used to sign in. Deleting a row logs that session out.
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+enum ProgramType {
+  DDS
+  DMD
+}
+
+// One row per dental school. Fields mirror the 11 dataset columns. Descriptive fields are
+// stored as published text (e.g. tuition with its academic year and unit) rather than
+// derived numbers, so nothing is calculated that the school did not publish.
+model DentalSchool {
+  id                          String          @id @default(cuid())
+  slug                        String          @unique
+  name                        String          @unique
+  university                  String
+  city                        String
+  state                       String
+  programType                 ProgramType
+  programDuration             String
+  tuitionFees                 String
+  applicationDeadline         String
+  admissionRequirements       String
+  officialWebsite             String
+  internationalDentistProgram String
+  // International dentist (IDP / advanced standing) program details. Optional dataset columns,
+  // so they default to empty for rows that do not provide them.
+  zipCode                     String          @default("")
+  address                     String          @default("")
+  programName                 String          @default("")
+  boardExam                   String          @default("")
+  toeflMinimum                String          @default("")
+  lettersOfRecommendation     String          @default("")
+  credentialEvaluation        String          @default("")
+  whoCanApply                 String          @default("")
+  otherRequirements           String          @default("")
+  // "Yes" / "No" / "Not published": accepts international applicants (visa holders).
+  acceptsInternational        String          @default("")
+  // "2027-01-29", "--07-31" (yearly date stated without a year) or "" (no single date).
+  deadlineDate                String          @default("")
+  // Every official page the values came from (" ; "-separated); watched by `npm run pipeline:check`.
+  officialProgramPage         String          @default("")
+  howChecked                  String          @default("")
+  lastChecked                 String          @default("")
+  savedBy                     SavedSchool[]
+  appliedBy                   AppliedSchool[]
+  createdAt                   DateTime        @default(now())
+  updatedAt                   DateTime        @updatedAt
+
+  @@index([state])
+}
+
+// Schools a user saved ("Saved" page). Rows go away with the user or the school.
+model SavedSchool {
+  id        String       @id @default(cuid())
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  schoolId  String
+  school    DentalSchool @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+
+  @@unique([userId, schoolId])
+  @@index([userId])
+}
+
+// Schools a user is applying to ("My applications"), with the per-school application steps.
+// Rows go away with the user or the school.
+model AppliedSchool {
+  id                String       @id @default(cuid())
+  userId            String
+  user              User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  schoolId          String
+  school            DentalSchool @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  // Applied through CAAPID before the deadline, fees paid.
+  submitted         Boolean      @default(false)
+  invited           Boolean      @default(false)
+  interviewPrep     Boolean      @default(false)
+  mockInterview     Boolean      @default(false)
+  benchPrep         Boolean      @default(false)
+  benchMock         Boolean      @default(false)
+  // Attended the school's interview and bench test.
+  interviewAttended Boolean      @default(false)
+  // Set by the applicant when this school has no bench test: its bench steps are left out.
+  noBenchTest       Boolean      @default(false)
+  decision          Decision?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  @@unique([userId, schoolId])
+  @@index([userId])
+}
+
+// Interview question types and bench test tasks the user has ticked on the Interview prep page:
+// a row means ready, no row means not yet. Item ids ("behavioural", "bench-crown-prep", ...) are
+// checked in code (src/interview/types.ts), so adding an item needs no migration.
+model InterviewPrepProgress {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questionType String
+  createdAt    DateTime @default(now())
+
+  @@unique([userId, questionType])
+}
+
+// Latest automatic check of each official program page (`npm run pipeline:check`). A page whose
+// content changed, or that could not be read, needs a person to re-check it and update the CSV.
+model SourceCheck {
+  id            String    @id @default(cuid())
+  url           String    @unique
+  schoolSlug    String
+  contentHash   String?
+  status        String
+  needsReview   Boolean   @default(false)
+  note          String    @default("")
+  lastCheckedAt DateTime
+  lastChangedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([schoolSlug])
+}
+
+// What admins and applicants did (sign-ups, sign-ins, account changes...), for the Activity page
+// (super admins only). Append-only:
+// entries are never edited or deleted from the app. Names and emails are copied in, and there
+// are no foreign keys, so an entry stays readable after its admin or user is deleted.
+model AuditLog {
+  id          String   @id @default(cuid())
+  // See AUDIT_ACTIONS in src/audit/log.ts.
+  action      String
+  // Who did it (null for a failed sign-in, where nobody is signed in).
+  actorId     String?
+  actorName   String?
+  actorEmail  String?
+  actorRole   String?
+  // Whom it was about (the applicant viewed, the admin added or removed).
+  targetId    String?
+  targetName  String?
+  targetEmail String?
+  ip          String?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([action, createdAt])
+}

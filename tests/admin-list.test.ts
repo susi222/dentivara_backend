@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+import {
+  ADMIN_PAGE_SIZE,
+  pageOfUsers,
+  userListQuery,
+  userWhere,
+} from "../src/admin/list-options";
+
+const day = (n: number) => new Date(Date.UTC(2026, 10, n));
+
+function user(
+  name: string,
+  percent: number,
+  joined: number,
+  lastLogin: number | null,
+) {
+  const [firstName, lastName] = name.split(" ");
+  return {
+    createdAt: day(joined),
+    lastLoginAt: lastLogin === null ? null : day(lastLogin),
+    profile: {
+      firstName,
+      lastName,
+      email: `${firstName.toLowerCase()}@example.com`,
+    },
+    readiness: { percent },
+  };
+}
+
+const users = [
+  user("Asha Rao", 80, 10, 28),
+  user("Ben Cole", 20, 20, null),
+  user("Chen Li", 50, 15, 29),
+  user("Dev Patel", 35, 25, 20),
+];
+const names = (list: typeof users) => list.map((u) => u.profile.firstName);
+
+describe("sorting the admin user list", () => {
+  it.each([
+    ["newest", ["Dev", "Ben", "Chen", "Asha"]],
+    ["oldest", ["Asha", "Chen", "Ben", "Dev"]],
+    ["name", ["Asha", "Ben", "Chen", "Dev"]],
+    ["readiness_high", ["Asha", "Chen", "Dev", "Ben"]],
+    ["readiness_low", ["Ben", "Dev", "Chen", "Asha"]],
+    // Never signed in goes last.
+    ["last_active", ["Chen", "Asha", "Dev", "Ben"]],
+  ] as const)("%s", (sort, expected) => {
+    expect(names(pageOfUsers(users, { sort }).users)).toEqual(expected);
+  });
+
+  it("is newest first by default", () => {
+    expect(names(pageOfUsers(users, {}).users)).toEqual([
+      "Dev",
+      "Ben",
+      "Chen",
+      "Asha",
+    ]);
+  });
+});
+
+describe("filtering by readiness", () => {
+  it.each([
+    ["0-24", ["Ben"]],
+    ["25-49", ["Dev"]],
+    ["50-74", ["Chen"]],
+    ["75-100", ["Asha"]],
+  ] as const)("%s%%", (readiness, expected) => {
+    const result = pageOfUsers(users, { readiness });
+    expect(names(result.users)).toEqual(expected);
+    expect(result.total).toBe(expected.length);
+  });
+});
+
+describe("pages", () => {
+  it(`shows ${ADMIN_PAGE_SIZE} per page and counts them all`, () => {
+    const many = Array.from({ length: 45 }, (_, i) =>
+      user(`User${i} X`, i, 1 + (i % 28), null),
+    );
+    const page3 = pageOfUsers(many, { page: 3, sort: "readiness_low" });
+    expect(page3.total).toBe(45);
+    expect(page3.users).toHaveLength(5);
+    expect(page3.users[0].readiness.percent).toBe(40);
+  });
+});
+
+describe("database filters", () => {
+  const now = day(30);
+
+  it("only ever lists applicants", () => {
+    expect(userWhere({}, now)).toEqual({ role: "user" });
+  });
+
+  it("combines search, state, exams, applying and joined date", () => {
+    expect(
+      userWhere(
+        {
+          q: " priya ",
+          state: "California",
+          inbde: "done",
+          toefl: "preparing",
+          applying: "yes",
+          joined: "7",
+        },
+        now,
+      ),
+    ).toEqual({
+      role: "user",
+      OR: [
+        { firstName: { contains: "priya", mode: "insensitive" } },
+        { lastName: { contains: "priya", mode: "insensitive" } },
+        { email: { contains: "priya", mode: "insensitive" } },
+      ],
+      state: "California",
+      inbdeStatus: "done",
+      toeflStatus: "preparing",
+      appliedSchools: { some: {} },
+      createdAt: { gte: day(23) },
+    });
+    expect(userWhere({ applying: "no" }, now)).toEqual({
+      role: "user",
+      appliedSchools: { none: {} },
+    });
+  });
+
+  it("accepts only known filter values", () => {
+    expect(
+      userListQuery.safeParse({ readiness: "50-74", sort: "name" }).success,
+    ).toBe(true);
+    for (const bad of [
+      { readiness: "10-20" },
+      { inbde: "passed" },
+      { applying: "maybe" },
+      { joined: "365" },
+      { sort: "email" },
+      { page: "0" },
+    ]) {
+      expect(userListQuery.safeParse(bad).success).toBe(false);
+    }
+  });
+});
