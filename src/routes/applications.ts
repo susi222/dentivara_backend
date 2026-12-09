@@ -7,8 +7,8 @@ import {
   readinessForSchool,
   removeApplication,
   updateApplication,
-} from "../applications/queries";
-import { requireAuth, signedInUserId } from "../auth/require-auth";
+} from "../applications/queries.js";
+import { requireAuth, signedInUserId } from "../auth/require-auth.js";
 
 const SLUG = /^[a-z0-9-]{1,120}$/;
 const NOT_FOUND = { error: "School not found." };

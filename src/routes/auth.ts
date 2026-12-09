@@ -1,17 +1,17 @@
 import { Router } from "express";
 import { z } from "zod";
-import { cancelDeletion, deletionDate } from "../account/deletion";
-import { clientIp, recordActivity } from "../audit/log";
-import { adminLoginLocked } from "../auth/login-limit";
-import { getPrisma } from "../db";
-import { TERMS_VERSION } from "../legal/terms";
-import { Prisma } from "../generated/prisma/client";
+import { cancelDeletion, deletionDate } from "../account/deletion.js";
+import { clientIp, recordActivity } from "../audit/log.js";
+import { adminLoginLocked } from "../auth/login-limit.js";
+import { getPrisma } from "../db.js";
+import { TERMS_VERSION } from "../legal/terms.js";
+import { Prisma } from "../generated/prisma/client.js";
 import {
   hashPassword,
   verifyAgainstDummyHash,
   verifyPassword,
-} from "../auth/password";
-import { ADMIN_ROLES, requireAuth, signedInUserId } from "../auth/require-auth";
+} from "../auth/password.js";
+import { ADMIN_ROLES, requireAuth, signedInUserId } from "../auth/require-auth.js";
 import {
   ADMIN_SESSION_DURATION_MS,
   createSession,
@@ -22,12 +22,12 @@ import {
   sessionUserSelect,
   toSessionUser,
   type SessionUser,
-} from "../auth/session";
+} from "../auth/session.js";
 import {
   changePasswordSchema,
   loginSchema,
   registerSchema,
-} from "../auth/validation";
+} from "../auth/validation.js";
 
 const DUPLICATE_EMAIL = "An account with this email already exists.";
 const INVALID_LOGIN = "Invalid email or password.";

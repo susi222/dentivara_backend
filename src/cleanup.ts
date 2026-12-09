@@ -1,5 +1,5 @@
-import { deleteClosedAccounts } from "./account/deletion";
-import { deleteExpiredRecords } from "./audit/privacy";
+import { deleteClosedAccounts } from "./account/deletion.js";
+import { deleteExpiredRecords } from "./audit/privacy.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

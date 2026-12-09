@@ -10,8 +10,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "dotenv";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "../src/generated/prisma/client";
-import { parseSchoolsCsv, type SchoolRecord } from "../src/schools/dataset";
+import { PrismaClient } from "../src/generated/prisma/client.js";
+import { parseSchoolsCsv, type SchoolRecord } from "../src/schools/dataset.js";
 
 config({ path: [".env.local", ".env"], quiet: true });
 

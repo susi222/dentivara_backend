@@ -1,6 +1,6 @@
 import { Router, type Response } from "express";
-import { requireAuth } from "../auth/require-auth";
-import { listSavedSchools, saveSchool, unsaveSchool } from "../saved/queries";
+import { requireAuth } from "../auth/require-auth.js";
+import { listSavedSchools, saveSchool, unsaveSchool } from "../saved/queries.js";
 
 const SLUG = /^[a-z0-9-]{1,120}$/;
 const NOT_FOUND = { error: "School not found." };

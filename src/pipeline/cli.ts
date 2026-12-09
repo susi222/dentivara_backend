@@ -8,17 +8,17 @@
  *   npm run pipeline:review           List the pages waiting for a person to re-check them
  *   npm run pipeline:ack -- <url|all> Mark pages as reviewed after the CSV has been updated
  */
-import { getPrisma } from "../db";
-import { programPageUrls } from "../schools/dataset";
-import { decide, readPage, USER_AGENT } from "./check";
-import { NO_AUTOMATED_ACCESS } from "./restricted";
+import { getPrisma } from "../db.js";
+import { programPageUrls } from "../schools/dataset.js";
+import { decide, readPage, USER_AGENT } from "./check.js";
+import { NO_AUTOMATED_ACCESS } from "./restricted.js";
 import {
   delayMs,
   fetchRobots,
   isAllowed,
   MAX_DELAY_MS,
   type RobotsRules,
-} from "./robots";
+} from "./robots.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

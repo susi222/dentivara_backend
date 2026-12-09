@@ -13,9 +13,9 @@
  * signs in on the admin login page (/admin/login) and adds admins from the Admins page.
  */
 import { createInterface } from "node:readline";
-import { hashPassword } from "../auth/password";
-import { PASSWORD_RULES } from "../auth/validation";
-import { getPrisma } from "../db";
+import { hashPassword } from "../auth/password.js";
+import { PASSWORD_RULES } from "../auth/validation.js";
+import { getPrisma } from "../db.js";
 
 const ENTER = ["\r", "\n"];
 const CTRL_C = "\u0003";

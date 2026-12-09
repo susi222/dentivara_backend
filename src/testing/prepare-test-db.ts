@@ -10,7 +10,7 @@
  *      log, so each test run starts clean.
  */
 import { execSync } from "node:child_process";
-import { getPrisma } from "../db";
+import { getPrisma } from "../db.js";
 
 function databaseName(url: string | undefined): string {
   try {

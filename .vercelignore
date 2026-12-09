@@ -1,0 +1,8 @@
+# Not needed by the deployed API
+tests/
+coverage/
+vitest.config.ts
+eslint.config.mjs
+prisma/data/SOURCES.md
+.env*
+!.env.example

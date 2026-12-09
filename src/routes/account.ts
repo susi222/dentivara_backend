@@ -1,13 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
-import { exportMyData } from "../account/queries";
-import { requestDeletion } from "../account/deletion";
-import { recordActivity } from "../audit/log";
-import { verifyPassword } from "../auth/password";
-import { requireAuth, signedInUserId } from "../auth/require-auth";
-import { endSession } from "../auth/session";
-import { getPrisma } from "../db";
-import { TERMS_VERSION } from "../legal/terms";
+import { exportMyData } from "../account/queries.js";
+import { requestDeletion } from "../account/deletion.js";
+import { recordActivity } from "../audit/log.js";
+import { verifyPassword } from "../auth/password.js";
+import { requireAuth, signedInUserId } from "../auth/require-auth.js";
+import { endSession } from "../auth/session.js";
+import { getPrisma } from "../db.js";
+import { TERMS_VERSION } from "../legal/terms.js";
 
 /**
  * The signed-in applicant's own account: download their data, agree to updated terms, or

@@ -1,19 +1,19 @@
-import { listApplications } from "../applications/queries";
-import { getPrisma } from "../db";
-import type { Prisma, Role } from "../generated/prisma/client";
-import { termsUpToDate } from "../legal/terms";
-import { profileSelect } from "../profile/select";
-import { preparationReadiness } from "../readiness/calculate";
+import { listApplications } from "../applications/queries.js";
+import { getPrisma } from "../db.js";
+import type { Prisma, Role } from "../generated/prisma/client.js";
+import { termsUpToDate } from "../legal/terms.js";
+import { profileSelect } from "../profile/select.js";
+import { preparationReadiness } from "../readiness/calculate.js";
 
-import { deletionDate } from "../account/deletion";
-import { hashPassword } from "../auth/password";
-import { eraseFromActivityLog } from "../audit/privacy";
+import { deletionDate } from "../account/deletion.js";
+import { hashPassword } from "../auth/password.js";
+import { eraseFromActivityLog } from "../audit/privacy.js";
 import {
   pageOfUsers,
   sortedUsers,
   userWhere,
   type UserListOptions,
-} from "./list-options";
+} from "./list-options.js";
 
 /**
  * Exactly what the user entered on their Profile page (profileSelect, never the password

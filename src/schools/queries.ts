@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getPrisma } from "../db";
+import { getPrisma } from "../db.js";
 
 /** Fields shown on school cards in the list (Task 2: "basic information"), plus tuition. */
 export const summarySelect = {

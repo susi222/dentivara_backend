@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { CookieOptions, Request, Response } from "express";
-import { getPrisma } from "../db";
-import { env } from "../env";
-import type { Role } from "../generated/prisma/client";
-import { termsUpToDate } from "../legal/terms";
+import { getPrisma } from "../db.js";
+import { env } from "../env.js";
+import type { Role } from "../generated/prisma/client.js";
+import { termsUpToDate } from "../legal/terms.js";
 
 /** Name of the httpOnly cookie that holds the random session token. */
 export const SESSION_COOKIE = "dentivara_session";

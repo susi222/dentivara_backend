@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { personName } from "../auth/validation";
+import { personName } from "../auth/validation.js";
 
 /** U.S. states (and DC / Puerto Rico) for "State of residence", plus an option for abroad. */
 export const STATE_OPTIONS = [

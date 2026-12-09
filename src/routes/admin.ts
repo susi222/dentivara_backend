@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
-import { csvFilename, toCsv, usersCsv } from "../admin/csv";
-import { userListQuery } from "../admin/list-options";
+import { csvFilename, toCsv, usersCsv } from "../admin/csv.js";
+import { userListQuery } from "../admin/list-options.js";
 import {
   accountSummary,
   adminStats,
@@ -16,22 +16,22 @@ import {
   listStaff,
   listUsers,
   userRole,
-} from "../admin/queries";
+} from "../admin/queries.js";
 import {
   allActivity,
   AUDIT_ACTIONS,
   listActivity,
   recordActivity,
   type AuditAction,
-} from "../audit/log";
+} from "../audit/log.js";
 import {
   ADMIN_ROLES,
   requireAuth,
   requireRole,
   signedInUserId,
-} from "../auth/require-auth";
-import { createAdminSchema, newPassword } from "../auth/validation";
-import { DELETED_USER } from "../audit/privacy";
+} from "../auth/require-auth.js";
+import { createAdminSchema, newPassword } from "../auth/validation.js";
+import { DELETED_USER } from "../audit/privacy.js";
 
 export const adminRouter = Router();
 

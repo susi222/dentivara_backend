@@ -1,5 +1,5 @@
 import type { Request } from "express";
-import { getPrisma } from "../db";
+import { getPrisma } from "../db.js";
 
 /** Everything the activity log records. */
 export const AUDIT_ACTIONS = [

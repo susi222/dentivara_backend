@@ -1,10 +1,30 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
 build/
-coverage/
+*.tsbuildinfo
+
+# Generated Prisma client (rebuilt on install)
+src/generated/
+
+# Environment files (secrets) — keep only the example
 .env*
 !.env.example
+
+# Tests
+coverage/
+
+# Logs
 *.log
-*.tsbuildinfo
+npm-debug.log*
+
+# Vercel
 .vercel/
-src/generated/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

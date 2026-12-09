@@ -4,14 +4,16 @@ import express, {
   type Request,
   type Response,
 } from "express";
-import { accountRouter } from "./routes/account";
-import { adminRouter } from "./routes/admin";
-import { applicationsRouter, readinessRouter } from "./routes/applications";
-import { authRouter } from "./routes/auth";
-import { interviewRouter } from "./routes/interview";
-import { profileRouter } from "./routes/profile";
-import { savedRouter } from "./routes/saved";
-import { schoolsRouter } from "./routes/schools";
+import { runCleanup } from "./cleanup.js";
+import { env } from "./env.js";
+import { accountRouter } from "./routes/account.js";
+import { adminRouter } from "./routes/admin.js";
+import { applicationsRouter, readinessRouter } from "./routes/applications.js";
+import { authRouter } from "./routes/auth.js";
+import { interviewRouter } from "./routes/interview.js";
+import { profileRouter } from "./routes/profile.js";
+import { savedRouter } from "./routes/saved.js";
+import { schoolsRouter } from "./routes/schools.js";
 
 /**
  * The DentiVara REST API. Built by a function (not at import) so tests can create an app
@@ -29,6 +31,19 @@ export function createApp() {
   app.get("/api/health", (_req, res) => {
     res.json({ status: "ok" });
   });
+  // Vercel Cron calls this daily (see vercel.json) with "Authorization: Bearer $CRON_SECRET".
+  // On a long-running server, server.ts runs the same clean-up on a timer instead.
+  app.get("/api/cron/cleanup", async (req, res, next) => {
+    if (!env.CRON_SECRET || req.get("authorization") !== `Bearer ${env.CRON_SECRET}`) {
+      res.status(401).json({ error: "Unauthorized." });
+      return;
+    }
+    try {
+      res.json(await runCleanup());
+    } catch (error) {
+      next(error);
+    }
+  });
   app.use("/api/auth", authRouter);
   app.use("/api/schools", schoolsRouter);
   app.use("/api/saved", savedRouter);
@@ -45,6 +60,9 @@ export function createApp() {
   app.use(errorHandler);
   return app;
 }
+
+/** Default export used by Vercel, which runs the app as a serverless function. */
+export default createApp();
 
 /** Malformed JSON is the client's fault (400); anything else is logged and hidden (500). */
 function errorHandler(

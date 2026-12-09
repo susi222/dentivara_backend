@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth, signedInUserId } from "../auth/require-auth";
-import { getProfile, updateProfile } from "../profile/queries";
-import { profileUpdateSchema } from "../profile/schema";
+import { requireAuth, signedInUserId } from "../auth/require-auth.js";
+import { getProfile, updateProfile } from "../profile/queries.js";
+import { profileUpdateSchema } from "../profile/schema.js";
 
 export const profileRouter = Router();
 

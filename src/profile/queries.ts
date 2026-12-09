@@ -1,7 +1,7 @@
-import { getPrisma } from "../db";
-import { preparationReadiness } from "../readiness/calculate";
-import type { ProfileUpdate } from "./schema";
-import { profileSelect } from "./select";
+import { getPrisma } from "../db.js";
+import { preparationReadiness } from "../readiness/calculate.js";
+import type { ProfileUpdate } from "./schema.js";
+import { profileSelect } from "./select.js";
 
 export { profileSelect };
 

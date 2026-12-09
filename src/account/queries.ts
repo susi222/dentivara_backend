@@ -1,4 +1,4 @@
-import { getPrisma } from "../db";
+import { getPrisma } from "../db.js";
 
 /**
  * Everything DentiVara stores about an applicant, for "Download my data" (GDPR / CCPA access

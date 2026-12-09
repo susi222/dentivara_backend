@@ -1,4 +1,4 @@
-import { getPrisma } from "../db";
+import { getPrisma } from "../db.js";
 
 /** How far back failed admin sign-ins are counted, and how long a lock lasts. */
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;

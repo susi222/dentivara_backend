@@ -1,9 +1,9 @@
-import { getPrisma } from "../db";
+import { getPrisma } from "../db.js";
 import {
   interviewReadiness,
   type InterviewReadiness,
   type PrepItemId,
-} from "./types";
+} from "./types.js";
 
 /** The user's interview readiness: the question types and bench test items ticked, and the scores. */
 export async function getInterviewReadiness(

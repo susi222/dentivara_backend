@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { getPrisma } from "../db";
+import { getPrisma } from "../db.js";
 import {
   schoolReadiness,
   type ApplicationInput,
   type ProfileInput,
-} from "../readiness/calculate";
-import { summarySelect } from "../schools/queries";
+} from "../readiness/calculate.js";
+import { summarySelect } from "../schools/queries.js";
 
 /** Profile fields the readiness calculation reads. */
 const readinessProfileSelect = {

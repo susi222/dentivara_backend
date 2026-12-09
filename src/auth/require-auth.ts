@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
-import type { Role } from "../generated/prisma/client";
-import { getSessionUser, sessionToken, type SessionUser } from "./session";
+import type { Role } from "../generated/prisma/client.js";
+import { getSessionUser, sessionToken, type SessionUser } from "./session.js";
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace

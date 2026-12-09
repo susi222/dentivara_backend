@@ -1,6 +1,6 @@
-import { createApp } from "./app";
-import { startDailyCleanup } from "./cleanup";
-import { env } from "./env";
+import { createApp } from "./app.js";
+import { startDailyCleanup } from "./cleanup.js";
+import { env } from "./env.js";
 
 const server = createApp().listen(env.PORT, () => {
   console.log(`DentiVara API listening on http://localhost:${env.PORT}`);

@@ -4,6 +4,9 @@
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
+  // Explicit ESM with .js import paths so Node resolves the generated client on Vercel.
+  moduleFormat        = "esm"
+  importFileExtension = "js"
 }
 
 datasource db {

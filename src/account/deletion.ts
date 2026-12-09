@@ -1,7 +1,7 @@
-import { recordActivity } from "../audit/log";
-import { erasedPerson } from "../audit/privacy";
-import { deleteAccount } from "../admin/queries";
-import { getPrisma } from "../db";
+import { recordActivity } from "../audit/log.js";
+import { erasedPerson } from "../audit/privacy.js";
+import { deleteAccount } from "../admin/queries.js";
+import { getPrisma } from "../db.js";
 
 /**
  * An applicant's own account deletion, with a grace period.

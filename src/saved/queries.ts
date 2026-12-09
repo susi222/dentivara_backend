@@ -1,5 +1,5 @@
-import { getPrisma } from "../db";
-import { summarySelect } from "../schools/queries";
+import { getPrisma } from "../db.js";
+import { summarySelect } from "../schools/queries.js";
 
 /** The user's saved schools (card fields), most recently saved first. */
 export async function listSavedSchools(userId: string) {

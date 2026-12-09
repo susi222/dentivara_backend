@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Prisma } from "../generated/prisma/client";
+import type { Prisma } from "../generated/prisma/client.js";
 
 /** Users per page of the admin list. */
 export const ADMIN_PAGE_SIZE = 20;

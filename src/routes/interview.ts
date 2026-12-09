@@ -1,11 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth, signedInUserId } from "../auth/require-auth";
+import { requireAuth, signedInUserId } from "../auth/require-auth.js";
 import {
   getInterviewReadiness,
   setQuestionTypeReady,
-} from "../interview/queries";
-import { isPrepItem } from "../interview/types";
+} from "../interview/queries.js";
+import { isPrepItem } from "../interview/types.js";
 
 export const interviewRouter = Router();
 

@@ -15,14 +15,14 @@ import type {
   AppliedSchool,
   DentalSchool,
   User,
-} from "../generated/prisma/client";
+} from "../generated/prisma/client.js";
 import {
   boardRequirement,
   credentialRequirement,
   DEFAULT_LETTERS,
   lettersRequired,
   toeflRequirement,
-} from "./requirements";
+} from "./requirements.js";
 
 export type ProfileInput = Pick<
   User,

@@ -1,5 +1,5 @@
-import type { Prisma } from "../generated/prisma/client";
-import { getPrisma } from "../db";
+import type { Prisma } from "../generated/prisma/client.js";
+import { getPrisma } from "../db.js";
 
 /**
  * GDPR clean-up for the activity log and sessions.

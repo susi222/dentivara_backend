@@ -1,11 +1,11 @@
 import { Router } from "express";
-import { requireAuth } from "../auth/require-auth";
+import { requireAuth } from "../auth/require-auth.js";
 import {
   getSchoolBySlug,
   listSchools,
   listStates,
   schoolFiltersSchema,
-} from "../schools/queries";
+} from "../schools/queries.js";
 
 const NOT_FOUND = { error: "School not found." };
 
