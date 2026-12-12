@@ -4,8 +4,9 @@
  * the application's steps) whenever it is shown; nothing here is stored.
  *
  * Steps follow the typical process and are weighted by effort:
- *   Preparation (60): board exam 20, TOEFL 10, credential evaluation 10,
- *                     documents 15 (resume 5, statement 5, letters 5), CAAPID review 5
+ *   Preparation (65): DENTPIN and CAAPID account 5, board exam 20, TOEFL 10,
+ *                     credential evaluation 10, documents 15 (resume 5, statement 5,
+ *                     letters 5), CAAPID review 5
  *   Application (40): applied + fees 10, invite 5, interview prep 4, mock interview 4,
  *                     bench test prep 4, bench test mock 4, interview + bench test attended 9
  * A school marked as having no bench test leaves out the two bench steps. The decision
@@ -39,6 +40,8 @@ export type ProfileInput = Pick<
   | "resumeStatus"
   | "sopStatus"
   | "lettersCount"
+  | "dentpinObtained"
+  | "caapidAccountCreated"
   | "caapidBoard"
   | "caapidToefl"
   | "caapidCredential"
@@ -106,6 +109,33 @@ function step(
   earned = state === "done" ? weight : 0,
 ): ReadinessStep {
   return { key, label, group, weight, earned, state, note };
+}
+
+/**
+ * The first step of every application: a DENTPIN from the ADA (needed to book the iNBDE and to
+ * apply) and an account in ADEA CAAPID. Half the step each.
+ */
+function accountsStep(p: ProfileInput): ReadinessStep {
+  const have = [p.dentpinObtained, p.caapidAccountCreated].filter(Boolean);
+  const state: StepState =
+    have.length === 2 ? "done" : have.length === 1 ? "in_progress" : "todo";
+  const note =
+    have.length === 2
+      ? "You have a DENTPIN and a CAAPID account."
+      : p.dentpinObtained
+        ? "DENTPIN done · Still to do: create your CAAPID account."
+        : p.caapidAccountCreated
+          ? "CAAPID account done · Still to do: get your DENTPIN."
+          : "Get your DENTPIN from the ADA first, then create your CAAPID account.";
+  return step(
+    "accounts",
+    "DENTPIN and CAAPID account",
+    "preparation",
+    5,
+    state,
+    note,
+    2.5 * have.length,
+  );
 }
 
 function boardStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
@@ -509,6 +539,7 @@ function preparationSteps(
   school: SchoolInput | null,
 ): ReadinessStep[] {
   return [
+    accountsStep(p),
     boardStep(p, school),
     toeflStep(p, school),
     credentialStep(p, school),

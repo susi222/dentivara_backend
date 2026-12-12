@@ -1,48 +1,150 @@
 import { z } from "zod";
 
+/** Longest email address allowed (the standard's limit), and longest part before the @. */
+export const EMAIL_MAX = 254;
+const EMAIL_LOCAL_MAX = 64;
+
+/**
+ * An email address: trimmed, at most 254 characters with at most 64 before the @, and stored
+ * in lower case. Plain ASCII addresses only: every major email provider uses them, and they
+ * are what the reset-code emails can be delivered to reliably.
+ */
 export const email = z
   .string()
   .trim()
   .min(1, { error: "Email is required." })
-  .max(254, { error: "Email is too long." })
-  .pipe(z.email({ error: "Enter a valid email address." }))
+  .max(EMAIL_MAX, { error: `Email must be ${EMAIL_MAX} characters or fewer.` })
+  .refine((value) => value.split("@")[0].length <= EMAIL_LOCAL_MAX, {
+    error: `The part before the @ must be ${EMAIL_LOCAL_MAX} characters or fewer.`,
+  })
+  .pipe(
+    z.email({ error: "Enter a valid email address, like name@example.com." }),
+  )
   .transform((value) => value.toLowerCase());
 
 /**
  * Password rules. The frontend keeps the same rules (frontend/src/lib/auth/validation.ts) for
  * instant feedback; this backend copy is the one that decides.
  */
+export const PASSWORD_MIN = 8;
+export const PASSWORD_MAX = 64;
+
+/** The rules shown as a live checklist. Letters and digits from any alphabet count. */
 export const PASSWORD_RULES = [
   {
-    label: "At least 8 characters",
-    message: "Password must be at least 8 characters.",
-    test: (value: string) => value.length >= 8,
+    label: `At least ${PASSWORD_MIN} characters`,
+    message: `Password must be at least ${PASSWORD_MIN} characters.`,
+    test: (value: string) => [...value].length >= PASSWORD_MIN,
   },
   {
     label: "Contains a letter",
     message: "Password must contain a letter.",
-    test: (value: string) => /[a-zA-Z]/.test(value),
+    test: (value: string) => /\p{L}/u.test(value),
   },
   {
     label: "Contains a number",
     message: "Password must contain a number.",
-    test: (value: string) => /[0-9]/.test(value),
+    test: (value: string) => /\p{Nd}/u.test(value),
   },
 ] as const;
 
+/**
+ * Passwords that meet the rules but are among the first an attacker tries. Compared in lower
+ * case, so "Password1" is caught too.
+ */
+const COMMON_PASSWORDS = new Set([
+  "password1",
+  "password12",
+  "password123",
+  "passw0rd",
+  "p@ssw0rd",
+  "abc12345",
+  "abcd1234",
+  "qwerty123",
+  "qwerty12",
+  "1q2w3e4r",
+  "1qaz2wsx",
+  "a1b2c3d4",
+  "iloveyou1",
+  "admin123",
+  "welcome1",
+  "welcome123",
+  "letmein1",
+  "12345678a",
+  "123456789a",
+  "a12345678",
+  "dentist1",
+  "dentist123",
+  "dentivara1",
+  "dentivara123",
+]);
+
+/** UTF-8 size: bcrypt only uses the first 72 bytes, and letters like é or अ take 2-3 each. */
+const byteLength = (value: string) => new TextEncoder().encode(value).length;
+
+/** The other password rules, shown under the field (not in the checklist). */
 export const newPassword = PASSWORD_RULES.reduce<z.ZodType<string>>(
   (schema, rule) => schema.refine(rule.test, { error: rule.message }),
-  // bcrypt only uses the first 72 bytes of a password.
-  z.string().max(72, { error: "Password must be 72 characters or fewer." }),
+  z
+    .string()
+    .refine((value) => [...value].length <= PASSWORD_MAX, {
+      error: `Password must be ${PASSWORD_MAX} characters or fewer.`,
+    })
+    .refine((value) => byteLength(value) <= 72, {
+      error:
+        "Password is too long. Use fewer accented or non-Latin letters, or a shorter password.",
+    })
+    .refine((value) => value === value.trim(), {
+      error: "Can't start or end with a space.",
+    })
+    .refine((value) => !/\p{Cc}/u.test(value), {
+      error:
+        "Password contains a character that can't be typed. Please retype it.",
+    })
+    .refine((value) => !COMMON_PASSWORDS.has(value.toLowerCase()), {
+      error: "Too common. Pick a harder password.",
+    }),
 );
 
-/** A first or last name: required, trimmed, at most 50 characters. */
+/** A password must not contain the part of the email before the @ (when 4+ characters). */
+function passwordHasEmail(password: string, emailValue: string) {
+  const local = emailValue.trim().toLowerCase().split("@")[0] ?? "";
+  return local.length >= 4 && password.toLowerCase().includes(local);
+}
+const PASSWORD_HAS_EMAIL = "Can't include your email address.";
+
+export const NAME_MAX = 50;
+
+/**
+ * Names from any country: letters in any script (Latin with accents, Devanagari, Arabic,
+ * Chinese, Cyrillic and so on, with the combining marks and joiners some scripts need),
+ * single spaces, hyphens, apostrophes and full stops between them ("Mary-Jane", "O'Brien",
+ * "D’Souza", "J. R."). No digits, symbols, emoji or HTML. Must start with a letter, which
+ * also keeps spreadsheet formulas (=, +, -, @) out of the CSV export.
+ */
+const NAME_PATTERN =
+  /^\p{L}[\p{L}\p{M}\u200C\u200D]*(?:(?:\. ?|[ '’-])[\p{L}\p{M}\u200C\u200D]+)*\.?$/u;
+
+/**
+ * A first or last name: required, at most 50 characters, letters and name punctuation only.
+ * Spaces are tidied (trimmed, runs collapsed) and the text normalised (NFC), so the same name
+ * typed on different keyboards is stored the same way.
+ */
 export const personName = (label: string) =>
   z
     .string()
-    .trim()
-    .min(1, { error: `${label} is required.` })
-    .max(50, { error: `${label} must be 50 characters or fewer.` });
+    .transform((value) => value.normalize("NFC").replace(/\s+/g, " ").trim())
+    .pipe(
+      z
+        .string()
+        .min(1, { error: `${label} is required.` })
+        .max(NAME_MAX, {
+          error: `${label} must be ${NAME_MAX} characters or fewer.`,
+        })
+        .regex(NAME_PATTERN, {
+          error: "Use letters only (- ' . allowed).",
+        }),
+    );
 
 /** The sign-up consent box. The browser form sends "true"; JSON clients may send true. */
 export const TERMS_ERROR =
@@ -73,6 +175,16 @@ export const registerSchema = z
         typeof data?.password === "string" &&
         typeof data?.confirmPassword === "string" &&
         data.confirmPassword.length > 0
+      );
+    },
+  })
+  .refine((data) => !passwordHasEmail(data.password, data.email), {
+    error: PASSWORD_HAS_EMAIL,
+    path: ["password"],
+    when: ({ value }) => {
+      const data = value as { password?: unknown; email?: unknown };
+      return (
+        typeof data?.password === "string" && typeof data?.email === "string"
       );
     },
   });

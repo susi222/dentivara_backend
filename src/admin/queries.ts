@@ -26,6 +26,7 @@ const adminUserSelect = {
   updatedAt: true,
   lastLoginAt: true,
   suspendedAt: true,
+  signInLockedAt: true,
   deletionRequestedAt: true,
   termsAcceptedAt: true,
   termsVersion: true,
@@ -43,6 +44,7 @@ function toAdminUser({ _count, ...user }: AdminUserRow) {
     updatedAt,
     lastLoginAt,
     suspendedAt,
+    signInLockedAt,
     deletionRequestedAt,
     termsAcceptedAt,
     termsVersion,
@@ -55,6 +57,8 @@ function toAdminUser({ _count, ...user }: AdminUserRow) {
     updatedAt,
     lastLoginAt,
     suspendedAt,
+    // Locked after too many failed sign-ins (see src/auth/login-limit.ts); null: open.
+    signInLockedAt,
     // The applicant deleted their account: closed, and deleted for good on deleteOn.
     deleteOn: deletionRequestedAt ? deletionDate(deletionRequestedAt) : null,
     termsAcceptedAt,
@@ -113,6 +117,7 @@ export async function listStaff() {
       createdAt: true,
       lastLoginAt: true,
       suspendedAt: true,
+      signInLockedAt: true,
     },
   });
 }
@@ -149,6 +154,7 @@ export async function createAdmin(data: {
       createdAt: true,
       lastLoginAt: true,
       suspendedAt: true,
+      signInLockedAt: true,
     },
   });
 }
@@ -245,9 +251,20 @@ export async function resetPassword(id: string, password: string) {
   const prisma = getPrisma();
   const passwordHash = await hashPassword(password);
   await prisma.$transaction([
-    prisma.user.update({ where: { id }, data: { passwordHash } }),
+    prisma.user.update({
+      where: { id },
+      data: { passwordHash, signInLockedAt: null },
+    }),
     prisma.session.deleteMany({ where: { userId: id } }),
   ]);
+}
+
+/** Lets an account locked by failed sign-ins use its password again. */
+export async function unlockAccount(id: string) {
+  await getPrisma().user.update({
+    where: { id },
+    data: { signInLockedAt: null },
+  });
 }
 
 /**

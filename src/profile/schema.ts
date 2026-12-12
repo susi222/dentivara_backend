@@ -139,6 +139,8 @@ export const profileUpdateSchema = z
       .int()
       .min(0)
       .max(10, { error: "Up to 10 letters." }),
+    dentpinObtained: z.boolean(),
+    caapidAccountCreated: z.boolean(),
     caapidBoard: z.boolean(),
     caapidToefl: z.boolean(),
     caapidCredential: z.boolean(),

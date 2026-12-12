@@ -8,6 +8,7 @@ import {
   deleteAccount,
   exportUsers,
   reactivateAccount,
+  unlockAccount,
   resetPassword,
   suspendAccount,
   createAdmin,
@@ -321,6 +322,7 @@ function sendCsv(res: Response, filename: string, csv: string) {
 const ACCOUNT_ACTIONS: Record<string, AuditAction> = {
   suspend: "account_suspended",
   reactivate: "account_reactivated",
+  unlock: "account_unlocked",
   password: "password_reset",
   delete: "account_deleted",
 };
@@ -373,6 +375,22 @@ adminRouter.post(
     if (!account) return;
     await suspendAccount(account.id);
     await logAccountAction(req, res, "suspend", account);
+    res.status(204).end();
+  },
+);
+
+/**
+ * POST /api/admin/accounts/:id/unlock - lets an account locked by failed sign-ins use its
+ * password again (and starts the failure count afresh). 204 | 403 | 404
+ */
+adminRouter.post(
+  "/accounts/:id/unlock",
+  requireRole("super_admin"),
+  async (req, res) => {
+    const account = await accountFor(req, res);
+    if (!account) return;
+    await unlockAccount(account.id);
+    await logAccountAction(req, res, "unlock", account);
     res.status(204).end();
   },
 );

@@ -2,7 +2,11 @@ import { Router } from "express";
 import { z } from "zod";
 import { cancelDeletion, deletionDate } from "../account/deletion.js";
 import { clientIp, recordActivity } from "../audit/log.js";
-import { loginLocked } from "../auth/login-limit.js";
+import {
+  lockAfterFailure,
+  loginLocked,
+  type LoginLock,
+} from "../auth/login-limit.js";
 import { getPrisma } from "../db.js";
 import { TERMS_VERSION } from "../legal/terms.js";
 import { Prisma } from "../generated/prisma/client.js";
@@ -38,6 +42,7 @@ import {
   checkResetCode,
   completeReset,
   createResetCode,
+  lockedEmail,
   resetEmail,
   resetRequestAllowed,
 } from "../auth/password-reset.js";
@@ -51,8 +56,18 @@ const CLOSING_EMAIL =
 const KEEP_CHOICE_MS = 15 * 60 * 1000;
 const SUSPENDED =
   "This account has been suspended. Please contact DentiVara if you think this is a mistake.";
-const LOCKED =
-  "Too many failed sign-in attempts. Please wait 15 minutes and try again.";
+const ACCOUNT_LOCKED =
+  "Your account has been locked after too many failed sign-in attempts. Reset your password to unlock it, or contact support.";
+/** The 429 answer to a locked sign-in: how long to wait, or how to unlock the account. */
+function lockedAnswer(lock: LoginLock) {
+  if (lock.kind === "account")
+    return { message: ACCOUNT_LOCKED, code: "account_locked" };
+  const m = lock.minutesLeft;
+  return {
+    message: `Too many failed sign-in attempts. Please wait ${m} minute${m === 1 ? "" : "s"} and try again.`,
+    code: "locked",
+  };
+}
 const RESET_SENT =
   "If an account exists for that email, we've sent it a 6-digit code. It expires in 10 minutes.";
 const CODE_INVALID =
@@ -154,7 +169,13 @@ async function checkCredentials(body: unknown) {
   // Whether the email belongs to an admin account, even when the password was wrong: failed
   // sign-ins to staff accounts are logged as admin_login_failed.
   const triedAdmin = !!user && ADMIN_ROLES.includes(user.role);
-  return { user: user && valid ? user : null, tried, triedAdmin };
+  return {
+    user: user && valid ? user : null,
+    // The account for the email, even when the password was wrong.
+    account: user,
+    tried,
+    triedAdmin,
+  };
 }
 
 /**
@@ -165,28 +186,34 @@ async function checkCredentials(body: unknown) {
  * | 409 { message, code: "account_closing", deleteOn } for a closed account in its grace period:
  *   nothing changes until they choose. A 15-minute session is set that only POST
  *   /api/auth/keep-account accepts; logging out (or doing nothing) leaves the deletion as it is.
- * | 429 { message, code: "locked" } after 5 failures for the email (or 20 from the IP) in
- *   15 minutes, checked before the password for every account so a lock reveals nothing about
- *   which emails are staff.
+ * | 429 { message, code: "locked" } during a timed lock (3 failures: 5 minutes, 5 failures:
+ *   10 minutes; or 20 failures from the IP in 15 minutes)
+ * | 429 { message, code: "account_locked" } from the 9th failure on: the account stays locked
+ *   until its password is reset or a super admin unlocks it, and the owner is emailed once.
+ * Locks are checked before the password, and answered the same way for every email (staff,
+ * applicant or no account), so they reveal nothing about who has an account. See login-limit.ts.
  * The 401 message never reveals whether the email or the password was wrong.
  */
 authRouter.post("/login", async (req, res) => {
   // Too many recent failures for this email or IP: refuse before checking the password.
   const email = loginSchema.shape.email.safeParse(req.body?.email);
-  if (email.success && (await loginLocked(email.data, clientIp(req)))) {
+  if (email.success) {
     const account = await getPrisma().user.findUnique({
       where: { email: email.data },
-      select: { role: true },
+      select: { role: true, signInLockedAt: true },
     });
-    if (account && ADMIN_ROLES.includes(account.role)) {
-      await recordActivity({
-        action: "admin_login_locked",
-        req,
-        target: { email: email.data },
-      });
+    const lock = await loginLocked(email.data, clientIp(req), account);
+    if (lock) {
+      if (account && ADMIN_ROLES.includes(account.role)) {
+        await recordActivity({
+          action: "admin_login_locked",
+          req,
+          target: { email: email.data },
+        });
+      }
+      res.status(429).json(lockedAnswer(lock));
+      return;
     }
-    res.status(429).json({ message: LOCKED, code: "locked" });
-    return;
   }
   const result = await checkCredentials(req.body);
   if ("errors" in result) {
@@ -201,6 +228,26 @@ authRouter.post("/login", async (req, res) => {
       req,
       target: result.tried,
     });
+    const { account } = result;
+    const { locked, newlyLocked } = await lockAfterFailure(
+      result.tried.email,
+      account?.id ?? null,
+    );
+    if (locked) {
+      if (account && newlyLocked) {
+        await recordActivity({
+          action: "account_locked",
+          req,
+          target: result.tried,
+        });
+        // The owner hears about it, in case it wasn't them. A failed email never blocks this.
+        await sendEmail(lockedEmail(account.email, account.firstName)).catch(
+          (error: unknown) => console.error("Could not send lock email", error),
+        );
+      }
+      res.status(429).json(lockedAnswer({ kind: "account" }));
+      return;
+    }
     res.status(401).json({ message: INVALID_LOGIN });
     return;
   }
@@ -391,7 +438,10 @@ authRouter.post("/password", requireAuth, async (req, res) => {
   }
   await prisma.user.update({
     where: { id },
-    data: { passwordHash: await hashPassword(parsed.data.newPassword) },
+    data: {
+      passwordHash: await hashPassword(parsed.data.newPassword),
+      signInLockedAt: null,
+    },
   });
   await recordActivity({
     action: "password_changed",

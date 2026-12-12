@@ -3,11 +3,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // --- Mock database: only the calls the auth routes make ---
 const db = vi.hoisted(() => ({
-  user: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+  user: {
+    findUnique: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+  },
   session: { create: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() },
-  auditLog: { create: vi.fn(), count: vi.fn() },
+  auditLog: {
+    create: vi.fn(),
+    count: vi.fn(),
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+  },
 }));
 vi.mock("../src/db", () => ({ getPrisma: () => db }));
+const sendEmail = vi.hoisted(() => vi.fn());
+vi.mock("../src/email/send", () => ({ sendEmail }));
 
 import { createApp } from "../src/app";
 import { hashPassword, verifyPassword } from "../src/auth/password";
@@ -54,6 +66,10 @@ function sessionCookie(res: request.Response): string | undefined {
 beforeEach(() => {
   vi.clearAllMocks();
   db.auditLog.count.mockResolvedValue(0);
+  db.auditLog.findFirst.mockResolvedValue(null);
+  db.auditLog.findMany.mockResolvedValue([]);
+  db.user.updateMany.mockResolvedValue({ count: 1 });
+  sendEmail.mockResolvedValue(undefined);
 });
 
 describe("validation", () => {
@@ -716,12 +732,14 @@ describe("the activity log never blocks sign-in", () => {
 
 describe("login attempt limits", () => {
   const credentials = { email: "Priya@Example.com", password: "dental2026" };
+  /** n failed sign-ins for the email, the newest one `minutesAgo` minutes ago. */
+  const failures = (n: number, minutesAgo = 0) =>
+    Array.from({ length: n }, (_, i) => ({
+      createdAt: new Date(Date.now() - (minutesAgo + i * 0.1) * 60_000),
+    }));
 
-  it("locks an email after 5 failed sign-ins in 15 minutes, even with the right password", async () => {
-    // 5 failures for this email in the window
-    db.auditLog.count.mockImplementation(({ where }) =>
-      Promise.resolve(where.targetEmail ? 5 : 0),
-    );
+  it("locks an email for 5 minutes after 3 failed sign-ins, even with the right password", async () => {
+    db.auditLog.findMany.mockResolvedValue(failures(3));
     db.user.findUnique.mockResolvedValue({
       ...userRow,
       role: "admin",
@@ -733,24 +751,72 @@ describe("login attempt limits", () => {
     expect(res.status).toBe(429);
     expect(res.body).toEqual({
       message:
-        "Too many failed sign-in attempts. Please wait 15 minutes and try again.",
+        "Too many failed sign-in attempts. Please wait 5 minutes and try again.",
       code: "locked",
     });
     expect(sessionCookie(res)).toBeUndefined();
     // Only the account's role is looked up (to log the lock); the password is never checked.
     expect(db.user.findUnique).toHaveBeenCalledTimes(1);
-    expect(db.user.findUnique.mock.calls[0][0].select).toEqual({ role: true });
+    expect(db.user.findUnique.mock.calls[0][0].select).toEqual({
+      role: true,
+      signInLockedAt: true,
+    });
 
-    const { where } = db.auditLog.count.mock.calls[0][0];
+    const { where } = db.auditLog.findMany.mock.calls[0][0];
     expect(where.targetEmail).toBe("priya@example.com");
     expect(where.action).toEqual({
       in: ["admin_login_failed", "user_login_failed"],
     });
-    const minutes = (Date.now() - where.createdAt.gte.getTime()) / 60_000;
-    expect(minutes).toBeCloseTo(15, 0);
+    // With no recent sign-in, failures from the last 24 hours count.
+    const hours = (Date.now() - where.createdAt.gt.getTime()) / 3_600_000;
+    expect(hours).toBeCloseTo(24, 1);
     expect(db.auditLog.create.mock.calls[0][0].data.action).toBe(
       "admin_login_locked",
     );
+  });
+
+  it("says how many minutes are left", async () => {
+    db.auditLog.findMany.mockResolvedValue(failures(5, 3)); // 10-minute lock, 3 minutes in
+    const res = await request(app).post("/api/auth/login").send(credentials);
+    expect(res.status).toBe(429);
+    expect(res.body.message).toBe(
+      "Too many failed sign-in attempts. Please wait 7 minutes and try again.",
+    );
+  });
+
+  it("lets the email try again once the lock has passed", async () => {
+    db.auditLog.findMany.mockResolvedValue(failures(3, 6));
+    db.user.findUnique.mockResolvedValue({
+      ...userRow,
+      passwordHash: await hashPassword("dental2026"),
+    });
+    const res = await request(app).post("/api/auth/login").send(credentials);
+    expect(res.status).toBe(200);
+  });
+
+  it("only counts failures since the last sign-in or password change", async () => {
+    const lastLogin = new Date(Date.now() - 60 * 60_000);
+    db.auditLog.findFirst.mockResolvedValue({ createdAt: lastLogin });
+    db.user.findUnique.mockResolvedValue({
+      ...userRow,
+      passwordHash: await hashPassword("dental2026"),
+    });
+    await request(app).post("/api/auth/login").send(credentials);
+    expect(db.auditLog.findFirst.mock.calls[0][0].where).toEqual({
+      OR: [
+        {
+          action: { in: ["admin_login", "user_login", "password_changed"] },
+          actorEmail: "priya@example.com",
+        },
+        {
+          action: { in: ["account_unlocked", "password_reset"] },
+          targetEmail: "priya@example.com",
+        },
+      ],
+    });
+    expect(db.auditLog.findMany.mock.calls[0][0].where.createdAt).toEqual({
+      gt: lastLogin,
+    });
   });
 
   it("locks an IP address after 20 failed sign-ins for any emails", async () => {
@@ -761,10 +827,12 @@ describe("login attempt limits", () => {
       .post("/api/auth/login")
       .send(credentials);
     expect(res.status).toBe(429);
+    expect(res.body.message).toContain("15 minutes");
   });
 
   it("lets admins in below the limits", async () => {
-    db.auditLog.count.mockResolvedValue(4);
+    db.auditLog.findMany.mockResolvedValue(failures(4));
+    db.auditLog.count.mockResolvedValue(19);
     db.user.findUnique.mockResolvedValue({
       ...userRow,
       role: "admin",
@@ -777,7 +845,7 @@ describe("login attempt limits", () => {
   });
 
   it("locks applicant accounts the same way, without a staff log entry", async () => {
-    db.auditLog.count.mockResolvedValue(99);
+    db.auditLog.findMany.mockResolvedValue(failures(3));
     db.user.findUnique.mockResolvedValue({
       ...userRow,
       passwordHash: await hashPassword("dental2026"),
@@ -785,6 +853,99 @@ describe("login attempt limits", () => {
     const res = await request(app).post("/api/auth/login").send(credentials);
     expect(res.status).toBe(429);
     expect(db.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  const ACCOUNT_LOCKED = {
+    message:
+      "Your account has been locked after too many failed sign-in attempts. Reset your password to unlock it, or contact support.",
+    code: "account_locked",
+  };
+
+  it("locks the account on the 9th failure, logs it and emails the owner once", async () => {
+    // 8 failures before this attempt, 9 once it has been logged.
+    db.auditLog.findMany
+      .mockResolvedValueOnce(failures(8))
+      .mockResolvedValueOnce(failures(9));
+    db.user.findUnique.mockResolvedValue({
+      ...userRow,
+      passwordHash: await hashPassword("dental2026"),
+    });
+    const res = await request(app)
+      .post("/api/auth/login")
+      .send({ ...credentials, password: "wrong2026" });
+    expect(res.status).toBe(429);
+    expect(res.body).toEqual(ACCOUNT_LOCKED);
+    const update = db.user.updateMany.mock.calls[0][0];
+    expect(update.where).toEqual({ id: userRow.id, signInLockedAt: null });
+    expect(update.data.signInLockedAt).toBeInstanceOf(Date);
+    expect(
+      db.auditLog.create.mock.calls.map(([arg]) => arg.data.action),
+    ).toEqual(["user_login_failed", "account_locked"]);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(sendEmail.mock.calls[0][0].to).toBe(userRow.email);
+    expect(sendEmail.mock.calls[0][0].subject).toBe(
+      "Your DentiVara account has been locked",
+    );
+  });
+
+  it("doesn't email again if the account was already locked", async () => {
+    db.auditLog.findMany
+      .mockResolvedValueOnce(failures(8))
+      .mockResolvedValueOnce(failures(9));
+    db.user.updateMany.mockResolvedValue({ count: 0 });
+    db.user.findUnique.mockResolvedValue({
+      ...userRow,
+      passwordHash: await hashPassword("dental2026"),
+    });
+    const res = await request(app)
+      .post("/api/auth/login")
+      .send({ ...credentials, password: "wrong2026" });
+    expect(res.status).toBe(429);
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  it("still locks if the email can't be sent", async () => {
+    db.auditLog.findMany
+      .mockResolvedValueOnce(failures(8))
+      .mockResolvedValueOnce(failures(9));
+    sendEmail.mockRejectedValue(new Error("SMTP down"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    db.user.findUnique.mockResolvedValue({
+      ...userRow,
+      passwordHash: await hashPassword("dental2026"),
+    });
+    const res = await request(app)
+      .post("/api/auth/login")
+      .send({ ...credentials, password: "wrong2026" });
+    expect(res.status).toBe(429);
+    expect(res.body.code).toBe("account_locked");
+    spy.mockRestore();
+  });
+
+  it("keeps a locked account locked, even with the right password and no recent failures", async () => {
+    db.user.findUnique.mockResolvedValue({
+      ...userRow,
+      signInLockedAt: new Date("2026-11-01"),
+      passwordHash: await hashPassword("dental2026"),
+    });
+    const res = await request(app).post("/api/auth/login").send(credentials);
+    expect(res.status).toBe(429);
+    expect(res.body).toEqual(ACCOUNT_LOCKED);
+    expect(sessionCookie(res)).toBeUndefined();
+  });
+
+  it("answers an email without an account the same way, without locking anything", async () => {
+    db.user.findUnique.mockResolvedValue(null);
+    db.auditLog.findMany
+      .mockResolvedValueOnce(failures(8))
+      .mockResolvedValueOnce(failures(9));
+    const res = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "nobody@example.com", password: "wrong2026" });
+    expect(res.status).toBe(429);
+    expect(res.body).toEqual(ACCOUNT_LOCKED);
+    expect(db.user.updateMany).not.toHaveBeenCalled();
+    expect(sendEmail).not.toHaveBeenCalled();
   });
 });
 

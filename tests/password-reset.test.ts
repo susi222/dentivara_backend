@@ -177,6 +177,8 @@ describe("POST /api/auth/reset-password", () => {
     const { where, data } = db.user.update.mock.calls[0][0];
     expect(where).toEqual({ id: "u1" });
     expect(await verifyPassword("newpass2027", data.passwordHash)).toBe(true);
+    // A new password also unlocks an account locked by failed sign-ins.
+    expect(data.signInLockedAt).toBeNull();
     expect(db.passwordResetToken.deleteMany).toHaveBeenCalledWith({
       where: { userId: "u1" },
     });

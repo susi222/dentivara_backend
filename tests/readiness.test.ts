@@ -29,6 +29,8 @@ const blank: ProfileInput = {
   resumeStatus: "not_started",
   sopStatus: "not_started",
   lettersCount: 0,
+  dentpinObtained: false,
+  caapidAccountCreated: false,
   caapidBoard: false,
   caapidToefl: false,
   caapidCredential: false,
@@ -53,6 +55,8 @@ const prepared: ProfileInput = {
   resumeStatus: "reviewed",
   sopStatus: "reviewed",
   lettersCount: 3,
+  dentpinObtained: true,
+  caapidAccountCreated: true,
   ...allCaapid,
 };
 
@@ -171,17 +175,44 @@ describe("reading school requirements", () => {
 describe("preparation readiness (profile)", () => {
   it("is 0% for a new profile and 100% when every preparation step is done", () => {
     expect(preparationReadiness(blank).percent).toBe(0);
-    expect(preparationReadiness(blank).nextStep).toBe("Board exam (iNBDE)");
+    expect(preparationReadiness(blank).nextStep).toBe(
+      "DENTPIN and CAAPID account",
+    );
     const done = preparationReadiness(prepared);
     expect(done.percent).toBe(100);
     expect(done.nextStep).toBeNull();
   });
 
-  it("weights steps by effort: the board exam alone is a third of preparation", () => {
+  it("weights steps by effort: the board exam alone is almost a third of preparation", () => {
     expect(
       preparationReadiness({ ...blank, inbdeStatus: "done" }).percent,
-    ).toBe(33); // 20 of 60
-    expect(preparationReadiness({ ...blank, ...allCaapid }).percent).toBe(8); // 5 of 60
+    ).toBe(31); // 20 of 65
+    expect(preparationReadiness({ ...blank, ...allCaapid }).percent).toBe(8); // 5 of 65
+  });
+
+  it("starts with getting a DENTPIN and a CAAPID account, half the step each", () => {
+    const first = (p: ProfileInput) => preparationReadiness(p).steps[0];
+    expect(first(blank)).toMatchObject({
+      key: "accounts",
+      state: "todo",
+      earned: 0,
+      note: "Get your DENTPIN from the ADA first, then create your CAAPID account.",
+    });
+    expect(first({ ...blank, dentpinObtained: true })).toMatchObject({
+      state: "in_progress",
+      earned: 2.5,
+      note: "DENTPIN done · Still to do: create your CAAPID account.",
+    });
+    expect(
+      first({ ...blank, dentpinObtained: true, caapidAccountCreated: true }),
+    ).toMatchObject({ state: "done", earned: 5 });
+    expect(
+      preparationReadiness({
+        ...blank,
+        dentpinObtained: true,
+        caapidAccountCreated: true,
+      }).nextStep,
+    ).toBe("Board exam (iNBDE)");
   });
 
   it("gives partial credit for documents and shows exams in progress", () => {
@@ -197,7 +228,7 @@ describe("preparation readiness (profile)", () => {
     expect(docs.note).toBe(
       "Resume reviewed · Statement not started · Letters 1 of 3",
     );
-    expect(r.steps[0]).toMatchObject({
+    expect(stepOf(r, "board")).toMatchObject({
       state: "in_progress",
       note: "Exam scheduled",
       earned: 0,
@@ -206,14 +237,15 @@ describe("preparation readiness (profile)", () => {
 
   it("accepts the NBDE Part I and II in place of the iNBDE", () => {
     expect(
-      preparationReadiness({ ...blank, nbdePassed: true }).steps[0].state,
+      stepOf(preparationReadiness({ ...blank, nbdePassed: true }), "board")
+        .state,
     ).toBe("done");
   });
 });
 
 describe("readiness for one school", () => {
-  it("adds the application steps, which make up the last 40%", () => {
-    expect(schoolReadiness(prepared, school, noApplication).percent).toBe(60);
+  it("adds the application steps, which make up the last 40 of 105 points", () => {
+    expect(schoolReadiness(prepared, school, noApplication).percent).toBe(62); // 65 of 105
     expect(schoolReadiness(prepared, school, noApplication).nextStep).toBe(
       "Applied in CAAPID + fees paid",
     );
@@ -290,7 +322,7 @@ describe("readiness for one school", () => {
     const strict = { ...school, toeflMinimum: "100 iBT; No waiver" };
     const r = schoolReadiness(prepared, strict, null);
     expect(stepOf(r, "toefl")).toMatchObject({ state: "not_met", earned: 0 });
-    expect(r.percent).toBe(50);
+    expect(r.percent).toBe(52); // 55 of 105
   });
 
   it("counts a taken TOEFL only once a score is entered", () => {
@@ -305,7 +337,7 @@ describe("readiness for one school", () => {
         note: "Taken: add your score to count it.",
       });
     }
-    expect(preparationReadiness(noScore).percent).toBe(83);
+    expect(preparationReadiness(noScore).percent).toBe(85); // 55 of 65
   });
 
   it("counts a taken TOEFL only once a score is entered", () => {
@@ -320,7 +352,7 @@ describe("readiness for one school", () => {
         note: "Taken: add your score to count it.",
       });
     }
-    expect(preparationReadiness(noScore).percent).toBe(83);
+    expect(preparationReadiness(noScore).percent).toBe(85); // 55 of 65
   });
 
   it("does not count a WES evaluation at a school that accepts ECE only", () => {

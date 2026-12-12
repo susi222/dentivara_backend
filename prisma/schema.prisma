@@ -2,8 +2,8 @@
 // (prisma/data/dental_schools.csv), loaded by `npm run db:seed`.
 
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
   // Explicit ESM with .js import paths so Node resolves the generated client on Vercel.
   moduleFormat        = "esm"
   importFileExtension = "js"
@@ -58,62 +58,69 @@ enum Decision {
 /// An applicant. Profile fields are optional and edited on the Profile page; the readiness
 /// status is calculated from them when needed (backend/src/readiness), never stored.
 model User {
-  id                  String                  @id @default(cuid())
-  email               String                  @unique
-  firstName           String
-  lastName            String
+  id                   String                  @id @default(cuid())
+  email                String                  @unique
+  firstName            String
+  lastName             String
   // bcrypt hash only; the plain-text password is never stored.
-  passwordHash        String
-  role                Role                    @default(user)
-  phone               String?
+  passwordHash         String
+  role                 Role                    @default(user)
+  phone                String?
   // U.S. state of residence, or "Outside the U.S."
-  state               String?
+  state                String?
   // Time zone for interviews and deadlines: ET, CT, MT, PT, AKT, HT, AT or "outside".
-  timeZone            String?
-  gender              Gender?
+  timeZone             String?
+  gender               Gender?
+  // First steps of every application: an ADA DENTPIN (needed to book exams and apply) and an
+  // ADEA CAAPID account. Yes/no only; the numbers themselves are never stored.
+  dentpinObtained      Boolean                 @default(false)
+  caapidAccountCreated Boolean                 @default(false)
   // Board exams: INBDE, or the older NBDE Part I and II; DAT for the few schools that ask for it.
-  inbdeStatus         ExamStatus              @default(not_started)
-  nbdePassed          Boolean                 @default(false)
-  datPassed           Boolean                 @default(false)
-  toeflStatus         ExamStatus              @default(not_started)
+  inbdeStatus          ExamStatus              @default(not_started)
+  nbdePassed           Boolean                 @default(false)
+  datPassed            Boolean                 @default(false)
+  toeflStatus          ExamStatus              @default(not_started)
   // TOEFL iBT total (0-120) and/or the new 1-6 band score, whichever the applicant has.
-  toeflIbtScore       Int?
-  toeflBandScore      Float?
+  toeflIbtScore        Int?
+  toeflBandScore       Float?
   // Credential evaluations of the dental degree, kept separately because schools accept ECE,
   // WES or either; each has its own U.S. GPA (0-4).
-  eceStatus           EvaluationStatus        @default(not_started)
-  eceGpa              Float?
-  wesStatus           EvaluationStatus        @default(not_started)
-  wesGpa              Float?
-  resumeStatus        DocumentStatus          @default(not_started)
-  sopStatus           DocumentStatus          @default(not_started)
+  eceStatus            EvaluationStatus        @default(not_started)
+  eceGpa               Float?
+  wesStatus            EvaluationStatus        @default(not_started)
+  wesGpa               Float?
+  resumeStatus         DocumentStatus          @default(not_started)
+  sopStatus            DocumentStatus          @default(not_started)
   // Letters of recommendation received so far.
-  lettersCount        Int                     @default(0)
+  lettersCount         Int                     @default(0)
   // Each part of the profile entered and checked in the CAAPID application.
-  caapidBoard         Boolean                 @default(false)
-  caapidToefl         Boolean                 @default(false)
-  caapidCredential    Boolean                 @default(false)
-  caapidDocuments     Boolean                 @default(false)
+  caapidBoard          Boolean                 @default(false)
+  caapidToefl          Boolean                 @default(false)
+  caapidCredential     Boolean                 @default(false)
+  caapidDocuments      Boolean                 @default(false)
   // When the user last agreed to the Terms of Service and Privacy Policy (at sign-up, or again
   // after an important change). Null: signed up before consent was asked for.
-  termsAcceptedAt     DateTime?
+  termsAcceptedAt      DateTime?
   // Which version they agreed to (TERMS_VERSION in src/legal/terms.ts). Null: none yet.
-  termsVersion        String?
+  termsVersion         String?
   // When the user last signed in (sign-up counts); set on every login. Null: before this was kept.
-  lastLoginAt         DateTime?
+  lastLoginAt          DateTime?
   // Set by a super admin to block sign-in (null: active). Suspending also ends every session.
-  suspendedAt         DateTime?
+  suspendedAt          DateTime?
+  // Set after ACCOUNT_LOCK_FAILURES failed sign-ins in a row (src/auth/login-limit.ts): password
+  // sign-in is refused until they reset their password or a super admin unlocks it. Null: open.
+  signInLockedAt       DateTime?
   // When the applicant asked to delete their account (null: not asked). The account is closed
   // at once and deleted permanently DELETION_GRACE_DAYS later (src/account/deletion.ts);
   // signing in before then cancels it.
-  deletionRequestedAt DateTime?
-  sessions            Session[]
-  passwordResetTokens PasswordResetToken[]
-  savedSchools        SavedSchool[]
-  appliedSchools      AppliedSchool[]
-  interviewPrep       InterviewPrepProgress[]
-  createdAt           DateTime                @default(now())
-  updatedAt           DateTime                @updatedAt
+  deletionRequestedAt  DateTime?
+  sessions             Session[]
+  passwordResetTokens  PasswordResetToken[]
+  savedSchools         SavedSchool[]
+  appliedSchools       AppliedSchool[]
+  interviewPrep        InterviewPrepProgress[]
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
 }
 
 // Login sessions. The browser cookie holds a random token; only its SHA-256 hash is stored,

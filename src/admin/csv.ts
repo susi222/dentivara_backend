@@ -89,6 +89,8 @@ type ExportUser = {
     resumeStatus: string;
     sopStatus: string;
     lettersCount: number;
+    dentpinObtained: boolean;
+    caapidAccountCreated: boolean;
     caapidBoard: boolean;
     caapidToefl: boolean;
     caapidCredential: boolean;
@@ -123,6 +125,8 @@ export function usersCsv(users: ExportUser[]): string {
       "Resume / CV",
       "Statement of purpose",
       "Letters received",
+      "DENTPIN obtained",
+      "CAAPID account created",
       "CAAPID: board exams checked",
       "CAAPID: TOEFL checked",
       "CAAPID: credential evaluation checked",
@@ -155,6 +159,8 @@ export function usersCsv(users: ExportUser[]): string {
       DOCUMENT[p.resumeStatus],
       DOCUMENT[p.sopStatus],
       p.lettersCount,
+      yesNo(p.dentpinObtained),
+      yesNo(p.caapidAccountCreated),
       yesNo(p.caapidBoard),
       yesNo(p.caapidToefl),
       yesNo(p.caapidCredential),

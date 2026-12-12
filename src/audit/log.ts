@@ -12,6 +12,9 @@ export const AUDIT_ACTIONS = [
   "password_changed",
   "account_suspended",
   "account_reactivated",
+  // Password sign-in locked after too many failures (no actor), or unlocked by a super admin.
+  "account_locked",
+  "account_unlocked",
   "account_deleted",
   "password_reset",
   "users_exported",

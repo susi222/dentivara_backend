@@ -22,6 +22,8 @@ const readinessProfileSelect = {
   resumeStatus: true,
   sopStatus: true,
   lettersCount: true,
+  dentpinObtained: true,
+  caapidAccountCreated: true,
   caapidBoard: true,
   caapidToefl: true,
   caapidCredential: true,

@@ -11,6 +11,7 @@ vi.mock("../src/admin/queries", async (importOriginal) => {
     accountSummary: vi.fn(),
     suspendAccount: vi.fn(),
     reactivateAccount: vi.fn(),
+    unlockAccount: vi.fn(),
     resetPassword: vi.fn(),
     deleteAccount: vi.fn(),
     getUser: vi.fn(),
@@ -43,6 +44,7 @@ import {
   reactivateAccount,
   resetPassword,
   suspendAccount,
+  unlockAccount,
   deleteAdmin,
   getUser,
   listStaff,
@@ -463,19 +465,23 @@ describe("account actions (super admins only)", () => {
       const responses = await Promise.all([
         post("/api/admin/accounts/u2/suspend"),
         post("/api/admin/accounts/u2/reactivate"),
+        post("/api/admin/accounts/u2/unlock"),
         post("/api/admin/accounts/u2/password", { password: "temp2026" }),
         request(app).delete("/api/admin/accounts/u2").set("Cookie", cookie),
       ]);
-      expect(responses.map((r) => r.status)).toEqual([403, 403, 403, 403]);
+      expect(responses.map((r) => r.status)).toEqual([
+        403, 403, 403, 403, 403,
+      ]);
     }
     expect(suspendAccount).not.toHaveBeenCalled();
     expect(deleteAccount).not.toHaveBeenCalled();
   });
 
-  it("suspends, reactivates, resets and deletes, and logs each", async () => {
+  it("suspends, reactivates, unlocks, resets and deletes, and logs each", async () => {
     signedInAs("super_admin", "boss");
     expect((await post("/api/admin/accounts/u2/suspend")).status).toBe(204);
     expect((await post("/api/admin/accounts/u2/reactivate")).status).toBe(204);
+    expect((await post("/api/admin/accounts/u2/unlock")).status).toBe(204);
     expect(
       (await post("/api/admin/accounts/u2/password", { password: "temp2026" }))
         .status,
@@ -489,6 +495,7 @@ describe("account actions (super admins only)", () => {
     ).toBe(204);
     expect(suspendAccount).toHaveBeenCalledWith("u2");
     expect(reactivateAccount).toHaveBeenCalledWith("u2");
+    expect(unlockAccount).toHaveBeenCalledWith("u2");
     expect(resetPassword).toHaveBeenCalledWith("u2", "temp2026");
     expect(deleteAccount).toHaveBeenCalledWith(applicant);
     expect(
@@ -498,6 +505,7 @@ describe("account actions (super admins only)", () => {
     ).toEqual([
       ["account_suspended", "Priya Sharma", "p@example.com"],
       ["account_reactivated", "Priya Sharma", "p@example.com"],
+      ["account_unlocked", "Priya Sharma", "p@example.com"],
       ["password_reset", "Priya Sharma", "p@example.com"],
       // A deleted applicant's name and email are not kept (GDPR right to erasure).
       ["account_deleted", "Deleted user", ""],
