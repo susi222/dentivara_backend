@@ -9,6 +9,7 @@ import {
   programPageUrls,
   slugify,
 } from "../src/schools/dataset";
+import { SCHOOL_ABBREVIATIONS } from "../src/schools/abbreviations";
 
 const header = DATASET_COLUMNS.map((column) => `"${column}"`).join(",");
 const validRow = [
@@ -199,6 +200,21 @@ describe("committed dataset (prisma/data/dental_schools.csv)", () => {
     for (const school of schools) {
       expect(school.state.length).toBeGreaterThan(2);
       expect(["DDS", "DMD"]).toContain(school.programType);
+    }
+  });
+
+  it("gives every school abbreviations, with a short badge first", () => {
+    for (const school of schools) {
+      const [badge, ...rest] = school.abbreviations.split("; ");
+      expect(badge, school.slug).toMatch(/^[A-Za-z]{2,5}$/);
+      for (const alias of rest) expect(alias, school.slug).not.toBe("");
+    }
+  });
+
+  it("has no abbreviations for schools that are not in the CSV", () => {
+    const slugs = new Set(schools.map((school) => school.slug));
+    for (const slug of Object.keys(SCHOOL_ABBREVIATIONS)) {
+      expect(slugs.has(slug), slug).toBe(true);
     }
   });
 

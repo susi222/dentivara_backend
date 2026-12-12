@@ -1,5 +1,6 @@
 import { parse } from "csv-parse/sync";
 import { z } from "zod";
+import { abbreviationsFor } from "./abbreviations.js";
 
 /** The 11 required column headers of prisma/data/dental_schools.csv, in order. */
 export const DATASET_COLUMNS = [
@@ -122,6 +123,8 @@ export type SchoolRecord = {
   officialProgramPage: string;
   howChecked: string;
   lastChecked: string;
+  /** From SCHOOL_ABBREVIATIONS, not the CSV: "; "-separated, the first is the badge. */
+  abbreviations: string;
 };
 
 /** URL-safe identifier from a school name, e.g. "UCLA School of Dentistry" -> "ucla-school-of-dentistry". */
@@ -213,6 +216,7 @@ export function parseSchoolsCsv(csv: string): SchoolRecord[] {
       officialProgramPage: idp("Official Program Page"),
       howChecked: idp("How Checked"),
       lastChecked: idp("Last Checked"),
+      abbreviations: abbreviationsFor(slug),
     };
   });
 }

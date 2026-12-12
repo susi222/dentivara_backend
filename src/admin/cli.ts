@@ -10,7 +10,7 @@
  *   npm run admin:create
  *
  * You are asked for the password twice; each character shows as "*". The super admin then
- * signs in on the admin login page (/admin/login) and adds admins from the Admins page.
+ * signs in on the login page (/login) and adds admins from the Admins page.
  */
 import { createInterface } from "node:readline";
 import { hashPassword } from "../auth/password.js";
@@ -127,7 +127,7 @@ async function main() {
     },
   });
   console.log(
-    `Super admin created: ${email}. Sign in at /admin/login and add admins from the Admins page.`,
+    `Super admin created: ${email}. Sign in at /login and add admins from the Admins page.`,
   );
   await prisma.$disconnect();
 }

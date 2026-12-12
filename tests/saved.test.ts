@@ -65,6 +65,7 @@ describe("saved schools", () => {
       programName: "PPID",
       acceptsInternational: "Yes",
       deadlineDate: "2026-06-30",
+      abbreviations: "UCLA",
     };
     vi.mocked(listSavedSchools).mockResolvedValue([school]);
 

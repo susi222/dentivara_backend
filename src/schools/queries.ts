@@ -15,6 +15,7 @@ export const summarySelect = {
   programName: true,
   acceptsInternational: true,
   deadlineDate: true,
+  abbreviations: true,
 } as const;
 
 /** Every dataset field, used for the detail and comparison views. */
@@ -49,7 +50,8 @@ export const schoolFiltersSchema = z.object({
 export type SchoolFilters = z.infer<typeof schoolFiltersSchema>;
 
 /**
- * Schools ordered by name. `q` matches name, university or city; `state` matches exactly;
+ * Schools ordered by name. `q` matches name, university, city or abbreviation ("UCSF",
+ * "NYU"); `state` matches exactly;
  * `intl` keeps schools whose International Dentist Program value starts with "Yes"; `visa`
  * keeps schools that do ("yes") or do not ("no") accept international applicants.
  */
@@ -66,6 +68,7 @@ export async function listSchools({
           { name: { contains: q, mode: "insensitive" } },
           { university: { contains: q, mode: "insensitive" } },
           { city: { contains: q, mode: "insensitive" } },
+          { abbreviations: { contains: q, mode: "insensitive" } },
         ],
       }),
       ...(state && { state: { equals: state, mode: "insensitive" } }),

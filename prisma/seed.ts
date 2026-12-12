@@ -49,6 +49,7 @@ const FIELDS = [
   "officialProgramPage",
   "howChecked",
   "lastChecked",
+  "abbreviations",
 ] as const satisfies readonly (keyof SchoolRecord)[];
 
 async function main() {
@@ -74,16 +75,23 @@ async function main() {
     const slugs = new Set(schools.map((s) => s.slug));
     const removed = [...existing.keys()].filter((slug) => !slugs.has(slug));
 
-    await prisma.$transaction([
-      prisma.dentalSchool.deleteMany({ where: { slug: { in: removed } } }),
-      ...[...added, ...changed].map((school) =>
-        prisma.dentalSchool.upsert({
-          where: { slug: school.slug },
-          create: school,
-          update: school,
-        }),
-      ),
-    ]);
+    // Interactive transaction with a long timeout: over the Supabase pooler, 45 upserts can
+    // take longer than Prisma's default 5 s limit.
+    await prisma.$transaction(
+      async (tx) => {
+        if (removed.length > 0) {
+          await tx.dentalSchool.deleteMany({ where: { slug: { in: removed } } });
+        }
+        for (const school of [...added, ...changed]) {
+          await tx.dentalSchool.upsert({
+            where: { slug: school.slug },
+            create: school,
+            update: school,
+          });
+        }
+      },
+      { timeout: 120000, maxWait: 30000 },
+    );
 
     const total = await prisma.dentalSchool.count();
     console.log(

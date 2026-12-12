@@ -431,7 +431,7 @@ describe("GET /api/auth/me and POST /api/auth/logout", () => {
   });
 });
 
-describe("applicant and admin logins are separate", () => {
+describe("one login page for every account", () => {
   async function account(role: "user" | "admin" | "super_admin") {
     db.user.findUnique.mockResolvedValue({
       ...userRow,
@@ -442,36 +442,10 @@ describe("applicant and admin logins are separate", () => {
   const credentials = { email: "priya@example.com", password: "dental2026" };
 
   it.each(["admin", "super_admin"] as const)(
-    "sends a %s from the applicant login to the admin login",
+    "signs a %s in on the normal login, for 8 hours",
     async (role) => {
       await account(role);
       const res = await request(app).post("/api/auth/login").send(credentials);
-      expect(res.status).toBe(403);
-      expect(res.body).toEqual({
-        message: "Admin accounts sign in on the admin login page.",
-        code: "use_admin_login",
-      });
-      expect(sessionCookie(res)).toBeUndefined();
-    },
-  );
-
-  it("refuses applicants on the admin login", async () => {
-    await account("user");
-    const res = await request(app)
-      .post("/api/auth/admin/login")
-      .send(credentials);
-    expect(res.status).toBe(403);
-    expect(res.body.code).toBe("not_admin");
-    expect(sessionCookie(res)).toBeUndefined();
-  });
-
-  it.each(["admin", "super_admin"] as const)(
-    "signs a %s in on the admin login, for 8 hours",
-    async (role) => {
-      await account(role);
-      const res = await request(app)
-        .post("/api/auth/admin/login")
-        .send(credentials);
       expect(res.status).toBe(200);
       expect(res.body.user.role).toBe(role);
       expect(sessionCookie(res)).toBeDefined();
@@ -482,13 +456,30 @@ describe("applicant and admin logins are separate", () => {
     },
   );
 
-  it("gives the admin login the same generic message for wrong passwords", async () => {
+  it("keeps the longer session for applicants", async () => {
+    await account("user");
+    const res = await request(app).post("/api/auth/login").send(credentials);
+    expect(res.status).toBe(200);
+    const { expiresAt } = db.session.create.mock.calls[0][0].data;
+    expect(expiresAt.getTime() - Date.now()).toBeGreaterThan(24 * 3_600_000);
+  });
+
+  it("gives admins the same generic message for wrong passwords", async () => {
     await account("admin");
     const res = await request(app)
-      .post("/api/auth/admin/login")
+      .post("/api/auth/login")
       .send({ ...credentials, password: "wrong-pass1" });
     expect(res.status).toBe(401);
     expect(res.body).toEqual({ message: "Invalid email or password." });
+  });
+
+  it("has no separate admin login any more", async () => {
+    await account("admin");
+    const res = await request(app)
+      .post("/api/auth/admin/login")
+      .send(credentials);
+    expect(res.status).toBe(404);
+    expect(sessionCookie(res)).toBeUndefined();
   });
 });
 
@@ -559,7 +550,7 @@ describe("admin sign-ins go in the activity log", () => {
       passwordHash: await hashPassword("dental2026"),
     });
     await request(app)
-      .post("/api/auth/admin/login")
+      .post("/api/auth/login")
       .send({ email: "priya@example.com", password: "dental2026" });
     expect(logged()).toEqual([
       expect.objectContaining({
@@ -571,14 +562,14 @@ describe("admin sign-ins go in the activity log", () => {
     ]);
   });
 
-  it("records a failed admin sign-in with the email that was tried", async () => {
+  it("records a failed sign-in for an unknown email as an applicant failure", async () => {
     db.user.findUnique.mockResolvedValue(null);
     await request(app)
-      .post("/api/auth/admin/login")
+      .post("/api/auth/login")
       .send({ email: "Intruder@Example.com", password: "guess12345" });
     expect(logged()).toEqual([
       expect.objectContaining({
-        action: "admin_login_failed",
+        action: "user_login_failed",
         actorId: null,
         targetEmail: "intruder@example.com",
       }),
@@ -592,7 +583,7 @@ describe("admin sign-ins go in the activity log", () => {
       passwordHash: await hashPassword("dental2026"),
     });
     await request(app)
-      .post("/api/auth/admin/login")
+      .post("/api/auth/login")
       .send({ email: "priya@example.com", password: "wrong12345" });
     expect(logged()).toEqual([
       expect.objectContaining({
@@ -716,14 +707,14 @@ describe("the activity log never blocks sign-in", () => {
       passwordHash: await hashPassword("dental2026"),
     });
     const res = await request(app)
-      .post("/api/auth/admin/login")
+      .post("/api/auth/login")
       .send({ email: "priya@example.com", password: "dental2026" });
     expect(res.status).toBe(200);
     spy.mockRestore();
   });
 });
 
-describe("admin login attempt limits", () => {
+describe("login attempt limits", () => {
   const credentials = { email: "Priya@Example.com", password: "dental2026" };
 
   it("locks an email after 5 failed sign-ins in 15 minutes, even with the right password", async () => {
@@ -737,7 +728,7 @@ describe("admin login attempt limits", () => {
       passwordHash: await hashPassword("dental2026"),
     });
     const res = await request(app)
-      .post("/api/auth/admin/login")
+      .post("/api/auth/login")
       .send(credentials);
     expect(res.status).toBe(429);
     expect(res.body).toEqual({
@@ -746,11 +737,15 @@ describe("admin login attempt limits", () => {
       code: "locked",
     });
     expect(sessionCookie(res)).toBeUndefined();
-    expect(db.user.findUnique).not.toHaveBeenCalled();
+    // Only the account's role is looked up (to log the lock); the password is never checked.
+    expect(db.user.findUnique).toHaveBeenCalledTimes(1);
+    expect(db.user.findUnique.mock.calls[0][0].select).toEqual({ role: true });
 
     const { where } = db.auditLog.count.mock.calls[0][0];
     expect(where.targetEmail).toBe("priya@example.com");
-    expect(where.action).toBe("admin_login_failed");
+    expect(where.action).toEqual({
+      in: ["admin_login_failed", "user_login_failed"],
+    });
     const minutes = (Date.now() - where.createdAt.gte.getTime()) / 60_000;
     expect(minutes).toBeCloseTo(15, 0);
     expect(db.auditLog.create.mock.calls[0][0].data.action).toBe(
@@ -763,7 +758,7 @@ describe("admin login attempt limits", () => {
       Promise.resolve(where.ip ? 20 : 0),
     );
     const res = await request(app)
-      .post("/api/auth/admin/login")
+      .post("/api/auth/login")
       .send(credentials);
     expect(res.status).toBe(429);
   });
@@ -776,26 +771,27 @@ describe("admin login attempt limits", () => {
       passwordHash: await hashPassword("dental2026"),
     });
     const res = await request(app)
-      .post("/api/auth/admin/login")
+      .post("/api/auth/login")
       .send(credentials);
     expect(res.status).toBe(200);
   });
 
-  it("doesn't limit the applicant login this way", async () => {
+  it("locks applicant accounts the same way, without a staff log entry", async () => {
     db.auditLog.count.mockResolvedValue(99);
     db.user.findUnique.mockResolvedValue({
       ...userRow,
       passwordHash: await hashPassword("dental2026"),
     });
     const res = await request(app).post("/api/auth/login").send(credentials);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(429);
+    expect(db.auditLog.create).not.toHaveBeenCalled();
   });
 });
 
 describe("suspended accounts", () => {
   it.each([
     ["user", "/api/auth/login"],
-    ["admin", "/api/auth/admin/login"],
+    ["admin", "/api/auth/login"],
   ] as const)("can't sign in (%s)", async (role, path) => {
     db.user.findUnique.mockResolvedValue({
       ...userRow,

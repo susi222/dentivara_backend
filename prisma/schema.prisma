@@ -169,6 +169,9 @@ model DentalSchool {
   officialProgramPage         String          @default("")
   howChecked                  String          @default("")
   lastChecked                 String          @default("")
+  // "; "-separated abbreviations the school is known by ("UB; UBSDM; SUNY Buffalo"): the first
+  // is shown on its badge, all are matched by search. From src/schools/abbreviations.ts.
+  abbreviations               String          @default("")
   savedBy                     SavedSchool[]
   appliedBy                   AppliedSchool[]
   createdAt                   DateTime        @default(now())

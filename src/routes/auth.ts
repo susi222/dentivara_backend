@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { cancelDeletion, deletionDate } from "../account/deletion.js";
 import { clientIp, recordActivity } from "../audit/log.js";
-import { adminLoginLocked } from "../auth/login-limit.js";
+import { loginLocked } from "../auth/login-limit.js";
 import { getPrisma } from "../db.js";
 import { TERMS_VERSION } from "../legal/terms.js";
 import { Prisma } from "../generated/prisma/client.js";
@@ -31,8 +31,6 @@ import {
 
 const DUPLICATE_EMAIL = "An account with this email already exists.";
 const INVALID_LOGIN = "Invalid email or password.";
-const USE_ADMIN_LOGIN = "Admin accounts sign in on the admin login page.";
-const NOT_ADMIN = "This login is for DentiVara admins.";
 const CLOSING_EMAIL =
   "This email belongs to an account that is being deleted. Log in to keep it instead.";
 /** How long a closed account has to answer "Keep my account?" after logging in. */
@@ -133,19 +131,43 @@ async function checkCredentials(body: unknown) {
   const tried = user
     ? { id: user.id, name: toSessionUser(user).name, email: user.email }
     : { email };
-  return { user: user && valid ? user : null, tried };
+  // Whether the email belongs to an admin account, even when the password was wrong: failed
+  // sign-ins to staff accounts are logged as admin_login_failed.
+  const triedAdmin = !!user && ADMIN_ROLES.includes(user.role);
+  return { user: user && valid ? user : null, tried, triedAdmin };
 }
 
 /**
- * POST /api/auth/login  { email, password } - applicants.
+ * POST /api/auth/login  { email, password } - every account: applicants, admins and super
+ * admins all sign in here. Admins and super admins get an 8-hour session (applicants 7 days).
  * 200 { user } and a session cookie | 400 { errors } | 401 { message }
+ * | 403 { message, code: "suspended" }
  * | 409 { message, code: "account_closing", deleteOn } for a closed account in its grace period:
  *   nothing changes until they choose. A 15-minute session is set that only POST
  *   /api/auth/keep-account accepts; logging out (or doing nothing) leaves the deletion as it is.
- * | 403 { message, code: "use_admin_login" } for admin and super admin accounts.
+ * | 429 { message, code: "locked" } after 5 failures for the email (or 20 from the IP) in
+ *   15 minutes, checked before the password for every account so a lock reveals nothing about
+ *   which emails are staff.
  * The 401 message never reveals whether the email or the password was wrong.
  */
 authRouter.post("/login", async (req, res) => {
+  // Too many recent failures for this email or IP: refuse before checking the password.
+  const email = loginSchema.shape.email.safeParse(req.body?.email);
+  if (email.success && (await loginLocked(email.data, clientIp(req)))) {
+    const account = await getPrisma().user.findUnique({
+      where: { email: email.data },
+      select: { role: true },
+    });
+    if (account && ADMIN_ROLES.includes(account.role)) {
+      await recordActivity({
+        action: "admin_login_locked",
+        req,
+        target: { email: email.data },
+      });
+    }
+    res.status(429).json({ message: LOCKED, code: "locked" });
+    return;
+  }
   const result = await checkCredentials(req.body);
   if ("errors" in result) {
     res.status(400).json({ errors: result.errors });
@@ -153,23 +175,21 @@ authRouter.post("/login", async (req, res) => {
   }
   const { user } = result;
   if (!user) {
+    // Logged with the email tried, as a staff or an applicant failure by the account's role.
     await recordActivity({
-      action: "user_login_failed",
+      action: result.triedAdmin ? "admin_login_failed" : "user_login_failed",
       req,
       target: result.tried,
     });
     res.status(401).json({ message: INVALID_LOGIN });
     return;
   }
-  if (ADMIN_ROLES.includes(user.role)) {
-    res.status(403).json({ message: USE_ADMIN_LOGIN, code: "use_admin_login" });
-    return;
-  }
   if (user.suspendedAt) {
     res.status(403).json({ message: SUSPENDED, code: "suspended" });
     return;
   }
-  if (user.deletionRequestedAt) {
+  const isAdmin = ADMIN_ROLES.includes(user.role);
+  if (!isAdmin && user.deletionRequestedAt) {
     // Ask first: a login out of habit must not cancel a deletion they asked for.
     const deleteOn = deletionDate(user.deletionRequestedAt);
     const day = deleteOn.toLocaleDateString("en-US", {
@@ -187,9 +207,13 @@ authRouter.post("/login", async (req, res) => {
     return;
   }
   await recordLogin(user.id);
-  await createSession(res, user.id);
+  await createSession(
+    res,
+    user.id,
+    isAdmin ? ADMIN_SESSION_DURATION_MS : undefined,
+  );
   await recordActivity({
-    action: "user_login",
+    action: isAdmin ? "admin_login" : "user_login",
     req,
     actor: toSessionUser(user),
   });
@@ -234,58 +258,6 @@ authRouter.post("/keep-account", async (req, res) => {
     action: "user_login",
     req,
     actor: toSessionUser(user),
-  });
-  res.json({ user: toSessionUser(user) });
-});
-
-/**
- * POST /api/auth/admin/login  { email, password } - admins and super admins.
- * 200 { user } and an 8-hour session cookie | 400 | 401 | 403 { message, code: "not_admin" }
- * | 429 { message, code: "locked" } after 5 failures for the email (or 20 from the IP) in
- * 15 minutes.
- */
-authRouter.post("/admin/login", async (req, res) => {
-  // Too many recent failures for this email or IP: refuse before checking the password.
-  const email = loginSchema.shape.email.safeParse(req.body?.email);
-  if (email.success && (await adminLoginLocked(email.data, clientIp(req)))) {
-    await recordActivity({
-      action: "admin_login_locked",
-      req,
-      target: { email: email.data },
-    });
-    res.status(429).json({ message: LOCKED, code: "locked" });
-    return;
-  }
-  const result = await checkCredentials(req.body);
-  if ("errors" in result) {
-    res.status(400).json({ errors: result.errors });
-    return;
-  }
-  const { user } = result;
-  if (!user) {
-    // Wrong password (or no such account) on the admin login: logged with the email tried.
-    await recordActivity({
-      action: "admin_login_failed",
-      req,
-      target: result.tried,
-    });
-    res.status(401).json({ message: INVALID_LOGIN });
-    return;
-  }
-  if (!ADMIN_ROLES.includes(user.role)) {
-    res.status(403).json({ message: NOT_ADMIN, code: "not_admin" });
-    return;
-  }
-  if (user.suspendedAt) {
-    res.status(403).json({ message: SUSPENDED, code: "suspended" });
-    return;
-  }
-  await recordLogin(user.id);
-  await createSession(res, user.id, ADMIN_SESSION_DURATION_MS);
-  await recordActivity({
-    action: "admin_login",
-    req,
-    actor: { ...toSessionUser(user) },
   });
   res.json({ user: toSessionUser(user) });
 });
