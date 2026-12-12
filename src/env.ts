@@ -18,6 +18,17 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1).optional(),
   // Shared secret Vercel Cron sends to /api/cron/cleanup. The route is disabled when unset.
   CRON_SECRET: z.string().min(16).optional(),
+
+  // Email (password reset codes). "smtp" (e.g. Gmail with an App Password) or "resend". Unset:
+  // nothing is sent and, outside production, the email is printed in the server console.
+  EMAIL_PROVIDER: z.enum(["smtp", "resend"]).optional(),
+  SMTP_HOST: z.string().min(1).optional(),
+  SMTP_PORT: z.coerce.number().int().positive().default(465),
+  SMTP_USER: z.string().min(1).optional(),
+  SMTP_PASS: z.string().min(1).optional(),
+  RESEND_API_KEY: z.string().min(1).optional(),
+  // The sender, e.g. "DentiVara <no-reply@mail.dentivara.com>".
+  EMAIL_FROM: z.string().min(3).optional(),
 });
 
 export const env = schema.parse(process.env);

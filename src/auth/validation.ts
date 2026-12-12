@@ -107,3 +107,32 @@ export const changePasswordSchema = z
     error: "Passwords do not match.",
     path: ["confirmPassword"],
   });
+
+/** "Forgot password" (POST /api/auth/forgot-password). */
+export const forgotPasswordSchema = z.object({ email });
+
+/** The emailed 6-digit code; spaces typed between the digits are ignored. */
+export const resetCode = z
+  .string()
+  .transform((value) => value.replace(/\s+/g, ""))
+  .pipe(
+    z
+      .string()
+      .min(1, { error: "Enter the code from the email." })
+      .regex(/^\d{6}$/, { error: "The code is 6 digits." }),
+  );
+
+/** Choosing a new password with the emailed code (POST /api/auth/reset-password). */
+export const resetPasswordSchema = z
+  .object({
+    email,
+    code: resetCode,
+    password: newPassword,
+    confirmPassword: z
+      .string()
+      .min(1, { error: "Please confirm your new password." }),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    error: "Passwords do not match.",
+    path: ["confirmPassword"],
+  });

@@ -11,7 +11,11 @@ import {
   verifyAgainstDummyHash,
   verifyPassword,
 } from "../auth/password.js";
-import { ADMIN_ROLES, requireAuth, signedInUserId } from "../auth/require-auth.js";
+import {
+  ADMIN_ROLES,
+  requireAuth,
+  signedInUserId,
+} from "../auth/require-auth.js";
 import {
   ADMIN_SESSION_DURATION_MS,
   createSession,
@@ -25,9 +29,19 @@ import {
 } from "../auth/session.js";
 import {
   changePasswordSchema,
+  forgotPasswordSchema,
   loginSchema,
   registerSchema,
+  resetPasswordSchema,
 } from "../auth/validation.js";
+import {
+  checkResetCode,
+  completeReset,
+  createResetCode,
+  resetEmail,
+  resetRequestAllowed,
+} from "../auth/password-reset.js";
+import { sendEmail } from "../email/send.js";
 
 const DUPLICATE_EMAIL = "An account with this email already exists.";
 const INVALID_LOGIN = "Invalid email or password.";
@@ -39,6 +53,12 @@ const SUSPENDED =
   "This account has been suspended. Please contact DentiVara if you think this is a mistake.";
 const LOCKED =
   "Too many failed sign-in attempts. Please wait 15 minutes and try again.";
+const RESET_SENT =
+  "If an account exists for that email, we've sent it a 6-digit code. It expires in 10 minutes.";
+const CODE_INVALID =
+  "That code is wrong or has expired. Check the latest email, or ask for a new code.";
+/** The "Forgot password" answer always takes at least this long (see the route). */
+const FORGOT_MIN_MS = 1000;
 
 export const authRouter = Router();
 
@@ -260,6 +280,88 @@ authRouter.post("/keep-account", async (req, res) => {
     actor: toSessionUser(user),
   });
   res.json({ user: toSessionUser(user) });
+});
+
+/**
+ * POST /api/auth/forgot-password { email } - emails a 6-digit code to reset the password.
+ * 200 { message } whatever the email: the answer (and, roughly, its timing) is the same whether
+ * or not an account exists, so the form can't be used to find out who has one.
+ * 400 { errors } for a malformed email.
+ * Nothing is sent for suspended accounts, accounts being deleted, or past the request limit
+ * (3 codes per account, 10 per IP address, in 15 minutes).
+ */
+authRouter.post("/forgot-password", async (req, res) => {
+  const started = Date.now();
+  const parsed = forgotPasswordSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
+    return;
+  }
+
+  try {
+    const user = await getPrisma().user.findUnique({
+      where: { email: parsed.data.email },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        suspendedAt: true,
+        deletionRequestedAt: true,
+      },
+    });
+    const ip = clientIp(req);
+    if (
+      user &&
+      !user.suspendedAt &&
+      !user.deletionRequestedAt &&
+      (await resetRequestAllowed(user.id, ip))
+    ) {
+      const code = await createResetCode(user.id, ip);
+      await sendEmail(resetEmail(user.email, user.firstName, code));
+    }
+  } catch (error) {
+    // Reported, but the answer stays the same: an error must not reveal that the account exists.
+    console.error("Could not send a password reset email", error);
+  }
+
+  // Pad the answer so it takes as long when no email was sent.
+  const wait = FORGOT_MIN_MS - (Date.now() - started);
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  res.json({ message: RESET_SENT });
+});
+
+/**
+ * POST /api/auth/reset-password { email, code, password, confirmPassword } - sets a new password
+ * with the emailed code. The code stops working and every session of the account is ended; the
+ * user then logs in with the new password. Each code allows 5 tries.
+ * 204 | 400 { errors } | 400 { message, code: "invalid_code" } (wrong, expired or used-up code,
+ * or an email without an account: all answered alike)
+ */
+authRouter.post("/reset-password", async (req, res) => {
+  const parsed = resetPasswordSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
+    return;
+  }
+  const { email, code, password } = parsed.data;
+  const userId = await checkResetCode(email, code);
+  if (!userId) {
+    res.status(400).json({ message: CODE_INVALID, code: "invalid_code" });
+    return;
+  }
+  await completeReset(userId, password);
+  const user = await getPrisma().user.findUnique({
+    where: { id: userId },
+    select: sessionUserSelect,
+  });
+  if (user) {
+    await recordActivity({
+      action: "password_changed",
+      req,
+      actor: toSessionUser(user),
+    });
+  }
+  res.status(204).end();
 });
 
 /**

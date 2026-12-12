@@ -108,6 +108,7 @@ model User {
   // signing in before then cancels it.
   deletionRequestedAt DateTime?
   sessions            Session[]
+  passwordResetTokens PasswordResetToken[]
   savedSchools        SavedSchool[]
   appliedSchools      AppliedSchool[]
   interviewPrep       InterviewPrepProgress[]
@@ -117,6 +118,27 @@ model User {
 
 // Login sessions. The browser cookie holds a random token; only its SHA-256 hash is stored,
 // so a leaked table cannot be used to sign in. Deleting a row logs that session out.
+/**
+ * A "Forgot password" code: 6 digits, emailed to the user. Only a hash of the code (with the
+ * user's id) is stored. A code works once, for 10 minutes, and is cancelled after 5 wrong
+ * tries; asking again cancels the user's earlier codes.
+ */
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  codeHash  String
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  // Codes entered for it so far (right or wrong).
+  attempts  Int      @default(0)
+  // Where the request came from, for the per-IP request limit.
+  requestIp String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([requestIp, createdAt])
+}
+
 model Session {
   id        String   @id @default(cuid())
   tokenHash String   @unique

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   user: { findMany: vi.fn(), update: vi.fn(), delete: vi.fn() },
   session: { deleteMany: vi.fn() },
+  passwordResetToken: { deleteMany: vi.fn() },
   savedSchool: { deleteMany: vi.fn() },
   appliedSchool: { deleteMany: vi.fn() },
   interviewPrepProgress: { deleteMany: vi.fn() },
@@ -24,6 +25,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.$transaction.mockResolvedValue([{ count: 0 }, { count: 0 }]);
   db.user.findMany.mockResolvedValue([]);
+  db.passwordResetToken.deleteMany.mockResolvedValue({ count: 0 });
 });
 
 describe("grace period", () => {
@@ -89,10 +91,15 @@ describe("daily clean-up", () => {
       { id: "u1", email: "a@example.com", role: "user" },
       { id: "u2", email: "b@example.com", role: "user" },
     ]);
+    db.passwordResetToken.deleteMany.mockResolvedValue({ count: 3 });
     expect(await runCleanup(now)).toEqual({
       activity: 4,
       sessions: 2,
+      resetTokens: 3,
       accounts: 2,
+    });
+    expect(db.passwordResetToken.deleteMany).toHaveBeenCalledWith({
+      where: { expiresAt: { lt: now } },
     });
   });
 });

@@ -1,23 +1,28 @@
 import { deleteClosedAccounts } from "./account/deletion.js";
 import { deleteExpiredRecords } from "./audit/privacy.js";
+import { deleteExpiredResetTokens } from "./auth/password-reset.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** One clean-up pass: old activity, expired sessions, and closed accounts past their grace period. */
+/**
+ * One clean-up pass: old activity, expired sessions and password reset links, and closed
+ * accounts past their grace period.
+ */
 export async function runCleanup(now = new Date()) {
   const { activity, sessions } = await deleteExpiredRecords(now);
+  const resetTokens = await deleteExpiredResetTokens(now);
   const accounts = await deleteClosedAccounts(now);
-  return { activity, sessions, accounts };
+  return { activity, sessions, resetTokens, accounts };
 }
 
 /** Runs runCleanup now and then once a day, for as long as the server runs. */
 export function startDailyCleanup() {
   const run = () =>
     runCleanup().then(
-      ({ activity, sessions, accounts }) => {
-        if (activity || sessions || accounts)
+      ({ activity, sessions, resetTokens, accounts }) => {
+        if (activity || sessions || resetTokens || accounts)
           console.log(
-            `Clean-up: deleted ${activity} old activity entries, ${sessions} expired sessions and ${accounts} closed accounts`,
+            `Clean-up: deleted ${activity} old activity entries, ${sessions} expired sessions, ${resetTokens} expired reset links and ${accounts} closed accounts`,
           );
       },
       (error) => console.error("Clean-up failed", error),
