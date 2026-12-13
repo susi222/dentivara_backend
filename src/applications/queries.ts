@@ -130,10 +130,10 @@ export async function addApplication(
 ): Promise<boolean> {
   const id = await schoolId(slug);
   if (!id) return false;
-  await getPrisma().appliedSchool.upsert({
-    where: { userId_schoolId: { userId, schoolId: id } },
-    create: { userId, schoolId: id },
-    update: {},
+  // Not an upsert: two requests at the same instant must both succeed (see saveSchool).
+  await getPrisma().appliedSchool.createMany({
+    data: [{ userId, schoolId: id }],
+    skipDuplicates: true,
   });
   return true;
 }

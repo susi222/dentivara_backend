@@ -27,10 +27,10 @@ export async function setQuestionTypeReady(
 ): Promise<InterviewReadiness> {
   const prisma = getPrisma();
   if (ready) {
-    await prisma.interviewPrepProgress.upsert({
-      where: { userId_questionType: { userId, questionType } },
-      create: { userId, questionType },
-      update: {},
+    // Not an upsert: two requests at the same instant must both succeed (see saveSchool).
+    await prisma.interviewPrepProgress.createMany({
+      data: [{ userId, questionType }],
+      skipDuplicates: true,
     });
   } else {
     await prisma.interviewPrepProgress.deleteMany({

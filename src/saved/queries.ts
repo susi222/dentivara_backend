@@ -25,10 +25,11 @@ export async function saveSchool(
     select: { id: true },
   });
   if (!school) return false;
-  await prisma.savedSchool.upsert({
-    where: { userId_schoolId: { userId, schoolId: school.id } },
-    create: { userId, schoolId: school.id },
-    update: {},
+  // One INSERT … ON CONFLICT DO NOTHING: two requests at the same instant (a double click) both
+  // succeed. An upsert reads first, so the second could fail on the unique index.
+  await prisma.savedSchool.createMany({
+    data: [{ userId, schoolId: school.id }],
+    skipDuplicates: true,
   });
   return true;
 }
