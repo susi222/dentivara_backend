@@ -82,7 +82,7 @@ describe("GET/PATCH /api/profile", () => {
       .set("Cookie", cookie)
       .send({
         firstName: " Priya ",
-        phone: "",
+        gender: "",
         toeflIbtScore: 95,
         state: "Texas",
         caapidBoard: true,
@@ -90,11 +90,41 @@ describe("GET/PATCH /api/profile", () => {
     expect(res.status).toBe(200);
     expect(updateProfile).toHaveBeenCalledWith("u1", {
       firstName: "Priya",
-      phone: null,
+      gender: null,
       toeflIbtScore: 95,
       state: "Texas",
       caapidBoard: true,
     });
+  });
+
+  it.each([[""], ["   "], [null]])(
+    "requires a phone number: %j can't replace it",
+    async (phone) => {
+      const res = await request(app)
+        .patch("/api/profile")
+        .set("Cookie", cookie)
+        .send({ phone });
+      expect(res.status).toBe(400);
+      expect(res.body.errors.phone).toEqual(["Enter your phone number."]);
+      expect(updateProfile).not.toHaveBeenCalled();
+    },
+  );
+
+  it("saves a phone number, and other fields without one", async () => {
+    let res = await request(app)
+      .patch("/api/profile")
+      .set("Cookie", cookie)
+      .send({ phone: " +91 98765 43210 " });
+    expect(res.status).toBe(200);
+    expect(updateProfile).toHaveBeenLastCalledWith("u1", {
+      phone: "+91 98765 43210",
+    });
+    // Accounts from before the rule have no phone yet; their other changes still save.
+    res = await request(app)
+      .patch("/api/profile")
+      .set("Cookie", cookie)
+      .send({ state: "Texas" });
+    expect(res.status).toBe(200);
   });
 
   it("rejects invalid values with field errors", async () => {

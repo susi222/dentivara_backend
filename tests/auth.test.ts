@@ -979,3 +979,55 @@ describe("suspended accounts", () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe("oversized input (QA report: 10,000-character password)", () => {
+  const huge = "a1".repeat(5000);
+
+  it("answers a too-large sign-up with 413 and a message, not a 500", async () => {
+    const res = await request(app).post("/api/auth/register").send({
+      firstName: "Priya",
+      lastName: "Sharma",
+      email: "priya@example.com",
+      password: huge,
+      confirmPassword: huge,
+      acceptTerms: true,
+    });
+    expect(res.status).toBe(413);
+    expect(res.body.message).toBe(
+      "That's too much text. Please shorten what you entered.",
+    );
+    expect(db.user.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses an over-long login password before checking it", async () => {
+    const res = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "priya@example.com", password: "a1".repeat(100) });
+    expect(res.status).toBe(400);
+    expect(res.body.errors.password).toEqual(["That password is too long."]);
+  });
+});
+
+describe("busy database (QA report: 5xx when many users act at once)", () => {
+  it("answers with a retryable 503 instead of a 500", async () => {
+    db.user.findUnique.mockRejectedValueOnce(
+      new Error("timeout exceeded when trying to connect"),
+    );
+    const res = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "priya@example.com", password: "Secret123" });
+    expect(res.status).toBe(503);
+    expect(res.headers["retry-after"]).toBe("5");
+    expect(res.body.message).toBe(
+      "We're very busy right now. Please wait a few seconds and try again.",
+    );
+  });
+
+  it("still hides other failures behind a 500", async () => {
+    db.user.findUnique.mockRejectedValueOnce(new Error("something else"));
+    const res = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "priya@example.com", password: "Secret123" });
+    expect(res.status).toBe(500);
+  });
+});

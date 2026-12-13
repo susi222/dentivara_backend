@@ -1,4 +1,6 @@
 import { PrismaPg } from "@prisma/adapter-pg";
+import { attachDatabasePool } from "@vercel/functions";
+import pg from "pg";
 import { PrismaClient } from "./generated/prisma/client.js";
 import { env } from "./env.js";
 
@@ -19,8 +21,19 @@ export function getPrisma(): PrismaClient {
       "DATABASE_URL is not set. Copy backend/.env.example to backend/.env.local and set it.",
     );
   }
-  globalForPrisma.prisma = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: env.DATABASE_URL }),
+  // Small pool per server instance. On Vercel many instances run at once, each with its own
+  // pool, and they all share the Supabase pooler's limited slots: pg's default of 10 each let
+  // a burst of traffic use them all up (the site then returned 5xx until instances shut down).
+  // Extra queries wait for a free connection instead, and idle ones are closed quickly.
+  const pool = new pg.Pool({
+    connectionString: env.DATABASE_URL,
+    max: env.DB_POOL_MAX,
+    idleTimeoutMillis: 5_000,
+    connectionTimeoutMillis: 15_000,
   });
+  // On Vercel, release idle connections before a paused instance is frozen (otherwise its
+  // connections stay open until it is shut down). Does nothing elsewhere.
+  attachDatabasePool(pool);
+  globalForPrisma.prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   return globalForPrisma.prisma;
 }

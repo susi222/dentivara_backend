@@ -189,9 +189,16 @@ export const registerSchema = z
     },
   });
 
+/**
+ * Logging in checks only that a password was given, plus a generous cap: anything longer than
+ * any password we ever allowed is refused with a message before it reaches the hashing.
+ */
 export const loginSchema = z.object({
   email,
-  password: z.string().min(1, { error: "Password is required." }),
+  password: z
+    .string()
+    .min(1, { error: "Password is required." })
+    .max(128, { error: "That password is too long." }),
 });
 
 /** Super admins adding an admin account (POST /api/admin/staff). */

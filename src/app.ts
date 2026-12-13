@@ -64,7 +64,27 @@ export function createApp() {
 /** Default export used by Vercel, which runs the app as a serverless function. */
 export default createApp();
 
-/** Malformed JSON is the client's fault (400); anything else is logged and hidden (500). */
+/**
+ * The database is too busy right now: no free connection in time (src/db.ts), or the Supabase
+ * pooler is full. Temporary, so it's a 503 the visitor can retry rather than a 500.
+ */
+const DATABASE_BUSY =
+  /timeout exceeded when trying to connect|connection terminated due to connection timeout|max client connections reached|too many clients|remaining connection slots are reserved/i;
+
+export function isDatabaseBusy(error: unknown) {
+  for (let e = error, depth = 0; e && depth < 4; depth++) {
+    if (DATABASE_BUSY.test(String((e as { message?: unknown }).message ?? "")))
+      return true;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
+ * Malformed JSON (400) and oversized bodies (413, e.g. a 10,000-character password) are the
+ * client's fault and get a clear answer; a busy database gets a retryable 503; anything else
+ * is logged and hidden (500).
+ */
 function errorHandler(
   error: unknown,
   _req: Request,
@@ -78,6 +98,20 @@ function errorHandler(
     (error as { type?: string }).type === "entity.parse.failed"
   ) {
     res.status(400).json({ error: "Request body must be valid JSON." });
+    return;
+  }
+  if ((error as { type?: string } | null)?.type === "entity.too.large") {
+    const message = "That's too much text. Please shorten what you entered.";
+    // `message` is what the sign-in forms show; `error` is what the other pages read.
+    res.status(413).json({ error: message, message });
+    return;
+  }
+  if (isDatabaseBusy(error)) {
+    console.warn("Database busy:", (error as Error).message);
+    const message =
+      "We're very busy right now. Please wait a few seconds and try again.";
+    res.setHeader("Retry-After", "5");
+    res.status(503).json({ error: message, message });
     return;
   }
   console.error(error);

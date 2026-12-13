@@ -16,6 +16,8 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   // Optional at import time so unit tests run without a database; getPrisma() requires it.
   DATABASE_URL: z.string().min(1).optional(),
+  // Database connections per server instance (see src/db.ts).
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(20).default(5),
   // Shared secret Vercel Cron sends to /api/cron/cleanup. The route is disabled when unset.
   CRON_SECRET: z.string().min(16).optional(),
 

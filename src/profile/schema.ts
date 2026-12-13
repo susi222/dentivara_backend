@@ -90,10 +90,14 @@ export const profileUpdateSchema = z
   .object({
     firstName: personName("First name"),
     lastName: personName("Last name"),
-    phone: optional(
+    // Required: it can be changed but not cleared. (Stored as optional in the database, so
+    // accounts from before this rule still load; the Profile page asks them to add one.)
+    phone: z.preprocess(
+      (value) => (value === null ? "" : value),
       z
-        .string()
+        .string({ error: "Enter your phone number." })
         .trim()
+        .min(1, { error: "Enter your phone number.", abort: true })
         .max(30, { error: "Phone number is too long." })
         .regex(/^\+?[\d\s().-]{7,30}$/, {
           error: "Enter a valid phone number (digits, spaces, + - ( ) only).",
