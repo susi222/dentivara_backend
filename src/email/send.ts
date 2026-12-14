@@ -23,9 +23,8 @@ export async function sendEmail(email: Email): Promise<void> {
   if (env.EMAIL_PROVIDER === "resend") return sendWithResend(email);
 
   if (env.NODE_ENV === "production") {
-    console.warn(
-      `Email not sent: EMAIL_PROVIDER is not set. Subject: "${email.subject}"`,
-    );
+    // Not even the subject: for a password reset it holds the code.
+    console.warn("Email not sent: EMAIL_PROVIDER is not set.");
     return;
   }
   console.log(
