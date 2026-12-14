@@ -128,6 +128,31 @@ describe("GET /api/account/export", () => {
       expect.objectContaining({ action: "data_exported", actorId: "u1" }),
     ]);
   });
+
+  it("uses one database connection at a time, so many downloads at once don't use them all", async () => {
+    db.user.findUnique.mockResolvedValue(applicant);
+    let running = 0;
+    let most = 0;
+    for (const table of [
+      db.savedSchool,
+      db.appliedSchool,
+      db.interviewPrepProgress,
+      db.session,
+      db.auditLog,
+    ]) {
+      table.findMany.mockImplementation(async () => {
+        most = Math.max(most, ++running);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        running--;
+        return [];
+      });
+    }
+    const res = await request(app)
+      .get("/api/account/export")
+      .set("Cookie", cookie);
+    expect(res.status).toBe(200);
+    expect(most).toBe(1);
+  });
 });
 
 describe("DELETE /api/account", () => {

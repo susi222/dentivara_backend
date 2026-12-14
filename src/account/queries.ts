@@ -14,34 +14,34 @@ export async function exportMyData(userId: string) {
   });
   if (!user) return null;
 
-  const [saved, applied, prep, sessions, activity] = await Promise.all([
-    prisma.savedSchool.findMany({
-      where: { userId },
-      select: { createdAt: true, school: { select: { name: true } } },
-      orderBy: { createdAt: "asc" },
-    }),
-    prisma.appliedSchool.findMany({
-      where: { userId },
-      omit: { id: true, userId: true, schoolId: true },
-      include: { school: { select: { name: true } } },
-      orderBy: { createdAt: "asc" },
-    }),
-    prisma.interviewPrepProgress.findMany({
-      where: { userId },
-      select: { questionType: true, createdAt: true },
-      orderBy: { createdAt: "asc" },
-    }),
-    prisma.session.findMany({
-      where: { userId },
-      select: { createdAt: true, expiresAt: true },
-      orderBy: { createdAt: "asc" },
-    }),
-    prisma.auditLog.findMany({
-      where: { OR: [{ actorId: userId }, { targetId: userId }] },
-      select: { action: true, actorId: true, ip: true, createdAt: true },
-      orderBy: { createdAt: "asc" },
-    }),
-  ]);
+  // One after another, not Promise.all: together they take five database connections per
+  // download, and 30 people downloading at once used up every connection the database has.
+  const saved = await prisma.savedSchool.findMany({
+    where: { userId },
+    select: { createdAt: true, school: { select: { name: true } } },
+    orderBy: { createdAt: "asc" },
+  });
+  const applied = await prisma.appliedSchool.findMany({
+    where: { userId },
+    omit: { id: true, userId: true, schoolId: true },
+    include: { school: { select: { name: true } } },
+    orderBy: { createdAt: "asc" },
+  });
+  const prep = await prisma.interviewPrepProgress.findMany({
+    where: { userId },
+    select: { questionType: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const sessions = await prisma.session.findMany({
+    where: { userId },
+    select: { createdAt: true, expiresAt: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const activity = await prisma.auditLog.findMany({
+    where: { OR: [{ actorId: userId }, { targetId: userId }] },
+    select: { action: true, actorId: true, ip: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
 
   return {
     exportedAt: new Date().toISOString(),
