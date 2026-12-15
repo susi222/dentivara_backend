@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { waitUntil } from "@vercel/functions";
+import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import {
   addApplication,
@@ -8,10 +9,32 @@ import {
   removeApplication,
   updateApplication,
 } from "../applications/queries.js";
+import { applicationChanges, schoolName } from "../audit/details.js";
+import { recordActivity, type AuditAction } from "../audit/log.js";
 import { requireAuth, signedInUserId } from "../auth/require-auth.js";
 
 const SLUG = /^[a-z0-9-]{1,120}$/;
 const NOT_FOUND = { error: "School not found." };
+
+/** Records what the user did to an application, after the answer (it never slows it down). */
+function logApplication(
+  req: Request,
+  res: Response,
+  action: AuditAction,
+  slug: string,
+  changes?: string,
+) {
+  waitUntil(
+    schoolName(slug).then((name) =>
+      recordActivity({
+        action,
+        req,
+        actor: res.locals.user,
+        detail: changes ? `${name}: ${changes}` : name,
+      }),
+    ),
+  );
+}
 
 export const applicationsRouter = Router();
 applicationsRouter.use(requireAuth);
@@ -29,6 +52,7 @@ applicationsRouter.put("/:slug", async (req, res) => {
     res.status(404).json(NOT_FOUND);
     return;
   }
+  logApplication(req, res, "application_added", slug);
   res.status(204).end();
 });
 
@@ -50,6 +74,10 @@ applicationsRouter.patch("/:slug", async (req, res) => {
     res.status(404).json({ error: "This school is not in your applications." });
     return;
   }
+  const changes = applicationChanges(parsed.data);
+  if (changes) {
+    logApplication(req, res, "application_updated", slug, changes);
+  }
   res.status(204).end();
 });
 
@@ -61,6 +89,7 @@ applicationsRouter.delete("/:slug", async (req, res) => {
     return;
   }
   await removeApplication(signedInUserId(res), slug);
+  logApplication(req, res, "application_removed", slug);
   res.status(204).end();
 });
 

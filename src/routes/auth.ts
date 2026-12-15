@@ -432,6 +432,8 @@ authRouter.post("/forgot-password", async (req, res) => {
         id: true,
         email: true,
         firstName: true,
+        lastName: true,
+        role: true,
         suspendedAt: true,
         deletionRequestedAt: true,
       },
@@ -445,6 +447,16 @@ authRouter.post("/forgot-password", async (req, res) => {
     ) {
       const code = await createResetCode(user.id, ip);
       await sendEmail(resetEmail(user.email, user.firstName, code));
+      await recordActivity({
+        action: "password_reset_requested",
+        req,
+        actor: {
+          id: user.id,
+          name: `${user.firstName} ${user.lastName}`.trim(),
+          email: user.email,
+          role: user.role,
+        },
+      });
     }
   } catch (error) {
     // Reported, but the answer stays the same: an error must not reveal that the account exists.
@@ -486,6 +498,7 @@ authRouter.post("/reset-password", async (req, res) => {
       action: "password_changed",
       req,
       actor: toSessionUser(user),
+      detail: "with a reset code from their email",
     });
   }
   res.status(204).end();
@@ -527,6 +540,7 @@ authRouter.post("/password", requireAuth, async (req, res) => {
     action: "password_changed",
     req,
     actor: res.locals.user,
+    detail: "on their account page",
   });
   res.status(204).end();
 });
@@ -576,7 +590,7 @@ authRouter.post("/verify-email", requireSignedIn, async (req, res) => {
  * ones stop working). 200 { message } | 429 { message } past 4 codes in 15 minutes
  * | 502 { message } if the email couldn't be sent | 401.
  */
-authRouter.post("/resend-verification", requireSignedIn, async (_req, res) => {
+authRouter.post("/resend-verification", requireSignedIn, async (req, res) => {
   const user = res.locals.user!;
   if (user.emailVerified) {
     res.json({ message: "Your email is already verified." });
@@ -599,6 +613,11 @@ authRouter.post("/resend-verification", requireSignedIn, async (_req, res) => {
     res.status(502).json({ message: VERIFY_SEND_FAILED });
     return;
   }
+  await recordActivity({
+    action: "verification_code_resent",
+    req,
+    actor: user,
+  });
   res.json({ message: `We've sent a new code to ${user.email}.` });
 });
 

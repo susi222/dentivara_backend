@@ -226,8 +226,36 @@ export async function accountSummary(id: string) {
       lastName: true,
       email: true,
       suspendedAt: true,
+      emailVerifiedAt: true,
+      deletionRequestedAt: true,
     },
   });
+}
+
+/**
+ * Makes an account an admin or a regular user again, and signs it out everywhere so the next
+ * sign-in starts with the new role (and its session length). Their profile and applications
+ * are kept either way. A former admin becoming a user counts as verified: a super admin set
+ * up that email.
+ */
+export async function changeRole(id: string, role: "admin" | "user") {
+  const prisma = getPrisma();
+  const verified = await prisma.user.findUnique({
+    where: { id },
+    select: { emailVerifiedAt: true },
+  });
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id },
+      data: {
+        role,
+        ...(role === "user" && !verified?.emailVerifiedAt
+          ? { emailVerifiedAt: new Date() }
+          : {}),
+      },
+    }),
+    prisma.session.deleteMany({ where: { userId: id } }),
+  ]);
 }
 
 /** Blocks sign-in and ends every session of the account. */

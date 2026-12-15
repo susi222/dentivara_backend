@@ -1,5 +1,8 @@
+import { waitUntil } from "@vercel/functions";
 import { Router } from "express";
 import { z } from "zod";
+import { prepItemName } from "../audit/details.js";
+import { recordActivity } from "../audit/log.js";
 import { requireAuth, signedInUserId } from "../auth/require-auth.js";
 import {
   getInterviewReadiness,
@@ -36,7 +39,18 @@ interviewRouter.put("/:type", async (req, res) => {
     res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
     return;
   }
-  res.json(
-    await setQuestionTypeReady(signedInUserId(res), type, parsed.data.ready),
+  const readiness = await setQuestionTypeReady(
+    signedInUserId(res),
+    type,
+    parsed.data.ready,
   );
+  waitUntil(
+    recordActivity({
+      action: "interview_prep_updated",
+      req,
+      actor: res.locals.user,
+      detail: `${prepItemName(type)}: ${parsed.data.ready ? "marked ready" : "marked not ready"}`,
+    }),
+  );
+  res.json(readiness);
 });

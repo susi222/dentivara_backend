@@ -1,4 +1,7 @@
+import { waitUntil } from "@vercel/functions";
 import { Router } from "express";
+import { profileFields } from "../audit/details.js";
+import { recordActivity } from "../audit/log.js";
 import { z } from "zod";
 import { requireAuth, signedInUserId } from "../auth/require-auth.js";
 import { DUPLICATE_PHONE } from "../auth/phone.js";
@@ -39,7 +42,19 @@ profileRouter.patch("/", async (req, res) => {
     return;
   }
   try {
-    res.json(await updateProfile(userId, parsed.data));
+    const result = await updateProfile(userId, parsed.data);
+    const fields = profileFields(parsed.data);
+    if (fields.length > 0) {
+      waitUntil(
+        recordActivity({
+          action: "profile_updated",
+          req,
+          actor: res.locals.user,
+          detail: fields.join(", "),
+        }),
+      );
+    }
+    res.json(result);
   } catch (error) {
     // Two accounts saving the same number at the same moment: the unique index stops one.
     if (

@@ -320,6 +320,8 @@ model AuditLog {
   targetId    String?
   targetName  String?
   targetEmail String?
+  // What exactly (the school, the profile fields changed): names only, never values.
+  detail      String?
   ip          String?
   createdAt   DateTime @default(now())
 

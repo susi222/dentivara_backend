@@ -9,6 +9,9 @@ export const AUDIT_ACTIONS = [
   "user_viewed",
   "admin_added",
   "admin_removed",
+  // A super admin made an existing account an admin, or an admin a regular user again.
+  "admin_promoted",
+  "admin_demoted",
   "password_changed",
   "account_suspended",
   "account_reactivated",
@@ -35,13 +38,40 @@ export const AUDIT_ACTIONS = [
   "account_erased",
   // An applicant agreed to an updated version of the terms.
   "terms_accepted",
+  // What applicants do in the app (the detail says which school, field or checklist item).
+  "profile_updated",
+  "school_saved",
+  "school_unsaved",
+  "application_added",
+  "application_updated",
+  "application_removed",
+  "interview_prep_updated",
+  // Asked for a password reset email ("Forgot password?"), or for a new sign-up code.
+  "password_reset_requested",
+  "verification_code_resent",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 type Person = { id: string; name: string; email: string; role?: string };
 
-/** Repeat views of the same profile by the same admin within this time count once. */
-const REPEAT_VIEW_MS = 60_000;
+/**
+ * Repeats within this time count once: the same admin opening the same profile (a reload),
+ * or a double click saving the same school twice.
+ */
+const REPEAT_MS = 60_000;
+const ONCE_PER_MINUTE: readonly AuditAction[] = [
+  "user_viewed",
+  "school_saved",
+  "school_unsaved",
+  "application_added",
+  "application_removed",
+];
+
+/**
+ * The Profile page saves as you type: one person's profile changes within this time are one
+ * entry, listing every field they changed.
+ */
+const PROFILE_MERGE_MS = 10 * 60_000;
 
 /** The visitor's IP address (the first one forwarded by the frontend, if any). */
 export function clientIp(req: Request): string | null {
@@ -62,22 +92,49 @@ export async function recordActivity(entry: {
   req?: Request;
   actor?: Person | null;
   target?: { id?: string; name?: string; email?: string } | null;
+  /** What exactly: the school, the profile fields, the checklist item. */
+  detail?: string | null;
 }) {
   try {
     const prisma = getPrisma();
-    // The same admin opening the same profile again within a minute (a reload, or React
-    // loading the page twice in development) is one visit.
-    if (entry.action === "user_viewed" && entry.actor && entry.target?.id) {
+    const detail = entry.detail?.slice(0, 500) || null;
+    if (ONCE_PER_MINUTE.includes(entry.action) && entry.actor) {
       const recent = await prisma.auditLog.findFirst({
         where: {
-          action: "user_viewed",
+          action: entry.action,
           actorId: entry.actor.id,
-          targetId: entry.target.id,
-          createdAt: { gte: new Date(Date.now() - REPEAT_VIEW_MS) },
+          targetId: entry.target?.id ?? null,
+          detail,
+          createdAt: { gte: new Date(Date.now() - REPEAT_MS) },
         },
         select: { id: true },
       });
       if (recent) return;
+    }
+    if (entry.action === "profile_updated" && entry.actor) {
+      const recent = await prisma.auditLog.findFirst({
+        where: {
+          action: "profile_updated",
+          actorId: entry.actor.id,
+          createdAt: { gte: new Date(Date.now() - PROFILE_MERGE_MS) },
+        },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, detail: true },
+      });
+      if (recent) {
+        const fields = new Set([
+          ...(recent.detail ?? "").split(", ").filter(Boolean),
+          ...(detail ?? "").split(", ").filter(Boolean),
+        ]);
+        await prisma.auditLog.update({
+          where: { id: recent.id },
+          data: {
+            detail: [...fields].join(", ").slice(0, 500),
+            createdAt: new Date(),
+          },
+        });
+        return;
+      }
     }
     await prisma.auditLog.create({
       data: {
@@ -89,6 +146,7 @@ export async function recordActivity(entry: {
         targetId: entry.target?.id ?? null,
         targetName: entry.target?.name ?? null,
         targetEmail: entry.target?.email || null,
+        detail,
         ip: entry.req ? clientIp(entry.req) : null,
       },
     });

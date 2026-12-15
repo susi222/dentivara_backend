@@ -174,18 +174,18 @@ export function resetEmail(to: string, firstName: string, code: string): Email {
       "DentiVara",
     ].join("\n"),
     html: `<!doctype html>
-<html><body style="margin:0;background:#f4f8f7;font-family:Arial,Helvetica,sans-serif;color:#0b2420">
+<html><body style="margin:0;background:#f3f9fd;font-family:Arial,Helvetica,sans-serif;color:#0b1f33">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px">
     <tr><td align="center">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:16px;padding:32px">
         <tr><td>
-          <p style="margin:0 0 4px;font-size:20px;font-weight:bold;color:#0e5a50">DentiVara</p>
+          <p style="margin:0 0 4px;font-size:20px;font-weight:bold;color:#0369a1">DentiVara</p>
           <h1 style="margin:16px 0 12px;font-size:22px">Your password reset code</h1>
           <p style="margin:0 0 12px;line-height:1.5">Hi ${escapeHtml(name)},</p>
           <p style="margin:0 0 20px;line-height:1.5">We received a request to reset the password for your DentiVara account. Enter this code on the reset page. It expires in 10 minutes.</p>
-          <p style="margin:0 0 24px;text-align:center"><span style="display:inline-block;background:#ebf6f2;color:#0b2420;font-size:32px;font-weight:bold;letter-spacing:8px;padding:14px 24px;border-radius:12px;font-family:'Courier New',monospace">${escapeHtml(code)}</span></p>
-          <p style="margin:0 0 8px;font-size:13px;color:#4a5f5b;line-height:1.5">Never share this code with anyone. DentiVara will never ask you for it.</p>
-          <p style="margin:0;font-size:13px;color:#4a5f5b;line-height:1.5">If you didn't ask for this, you can ignore this email: your password stays the same.</p>
+          <p style="margin:0 0 24px;text-align:center"><span style="display:inline-block;background:#f0f9ff;color:#0b1f33;font-size:32px;font-weight:bold;letter-spacing:8px;padding:14px 24px;border-radius:12px;font-family:'Courier New',monospace">${escapeHtml(code)}</span></p>
+          <p style="margin:0 0 8px;font-size:13px;color:#4a6680;line-height:1.5">Never share this code with anyone. DentiVara will never ask you for it.</p>
+          <p style="margin:0;font-size:13px;color:#4a6680;line-height:1.5">If you didn't ask for this, you can ignore this email: your password stays the same.</p>
         </td></tr>
       </table>
     </td></tr>
@@ -213,18 +213,18 @@ export function lockedEmail(to: string, firstName: string): Email {
       "DentiVara",
     ].join("\n"),
     html: `<!doctype html>
-<html><body style="margin:0;background:#f4f8f7;font-family:Arial,Helvetica,sans-serif;color:#0b2420">
+<html><body style="margin:0;background:#f3f9fd;font-family:Arial,Helvetica,sans-serif;color:#0b1f33">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px">
     <tr><td align="center">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:16px;padding:32px">
         <tr><td>
-          <p style="margin:0 0 4px;font-size:20px;font-weight:bold;color:#0e5a50">DentiVara</p>
+          <p style="margin:0 0 4px;font-size:20px;font-weight:bold;color:#0369a1">DentiVara</p>
           <h1 style="margin:16px 0 12px;font-size:22px">Your account has been locked</h1>
           <p style="margin:0 0 12px;line-height:1.5">Hi ${escapeHtml(name)},</p>
           <p style="margin:0 0 12px;line-height:1.5">Someone entered the wrong password for your DentiVara account too many times, so we've locked it to keep it safe.</p>
           <p style="margin:0 0 12px;line-height:1.5"><strong>To unlock it</strong>, go to the DentiVara sign-in page, choose <strong>Forgot password?</strong> and set a new password with the code we email you.</p>
-          <p style="margin:0 0 8px;font-size:13px;color:#4a5f5b;line-height:1.5">If this wasn't you, someone may be trying to get into your account. Resetting your password keeps them out. Your data is safe: nobody signed in.</p>
-          <p style="margin:0;font-size:13px;color:#4a5f5b;line-height:1.5">If you need help, reply to this email.</p>
+          <p style="margin:0 0 8px;font-size:13px;color:#4a6680;line-height:1.5">If this wasn't you, someone may be trying to get into your account. Resetting your password keeps them out. Your data is safe: nobody signed in.</p>
+          <p style="margin:0;font-size:13px;color:#4a6680;line-height:1.5">If you need help, reply to this email.</p>
         </td></tr>
       </table>
     </td></tr>

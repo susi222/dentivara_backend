@@ -12,6 +12,7 @@ import {
   resetPassword,
   suspendAccount,
   createAdmin,
+  changeRole,
   deleteAdmin,
   getUser,
   listStaff,
@@ -291,6 +292,7 @@ adminRouter.get(
         "Admin role",
         "About",
         "About email",
+        "Details",
         "IP address",
       ],
       ...entries.map((e) => [
@@ -301,6 +303,7 @@ adminRouter.get(
         e.actorRole,
         e.targetName,
         e.targetEmail,
+        e.detail,
         e.ip,
       ]),
     ]);
@@ -404,6 +407,66 @@ adminRouter.post(
     if (!account) return;
     await reactivateAccount(account.id);
     await logAccountAction(req, res, "reactivate", account);
+    res.status(204).end();
+  },
+);
+
+const roleBody = z
+  .object({
+    role: z.enum(["admin", "user"], { error: "Choose admin or user." }),
+  })
+  .strict();
+
+/**
+ * POST /api/admin/accounts/:id/role { role: "admin" | "user" } - makes an applicant an admin,
+ * or an admin a regular user again. Their data is kept and they are signed out, so the new
+ * role applies from their next sign-in. 204 | 400 { errors } | 403 | 404 | 409 { error }
+ */
+adminRouter.post(
+  "/accounts/:id/role",
+  requireRole("super_admin"),
+  async (req, res) => {
+    const parsed = roleBody.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res
+        .status(400)
+        .json({ errors: z.flattenError(parsed.error).fieldErrors });
+      return;
+    }
+    const account = await accountFor(req, res);
+    if (!account) return;
+    const { role } = parsed.data;
+    const problem =
+      account.role === role
+        ? role === "admin"
+          ? "This account is already an admin."
+          : "This account is already a regular user."
+        : role === "admin" && account.role !== "user"
+          ? "Only an applicant account can be made an admin."
+          : role === "user" && account.role !== "admin"
+            ? "Only an admin can be made a regular user."
+            : account.suspendedAt
+              ? "Reactivate this account first."
+              : account.deletionRequestedAt
+                ? "This account was closed by its owner, so it can't be made an admin."
+                : role === "admin" && !account.emailVerifiedAt
+                  ? "This person hasn't confirmed their email yet, so they can't be made an admin."
+                  : null;
+    if (problem) {
+      res.status(409).json({ error: problem });
+      return;
+    }
+    await changeRole(account.id, role);
+    await recordActivity({
+      action: role === "admin" ? "admin_promoted" : "admin_demoted",
+      req,
+      actor: res.locals.user,
+      target: {
+        id: account.id,
+        name: `${account.firstName} ${account.lastName}`.trim(),
+        email: account.email,
+      },
+    });
     res.status(204).end();
   },
 );

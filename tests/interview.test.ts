@@ -10,6 +10,16 @@ vi.mock("../src/auth/session", async (importOriginal) => {
   return { ...actual, getSessionUser: vi.fn() };
 });
 
+// The activity log and school names: no database in these tests.
+vi.mock("../src/audit/log", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/audit/log")>()),
+  recordActivity: vi.fn(async () => {}),
+}));
+vi.mock("../src/audit/details", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/audit/details")>()),
+  schoolName: vi.fn(async (slug: string) => `School ${slug}`),
+}));
+
 import { createApp } from "../src/app";
 import { getSessionUser, SESSION_COOKIE } from "../src/auth/session";
 import {

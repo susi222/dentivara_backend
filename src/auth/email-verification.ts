@@ -201,18 +201,18 @@ export function verificationEmail(
       "DentiVara",
     ].join("\n"),
     html: `<!doctype html>
-<html><body style="margin:0;background:#f4f8f7;font-family:Arial,Helvetica,sans-serif;color:#0b2420">
+<html><body style="margin:0;background:#f3f9fd;font-family:Arial,Helvetica,sans-serif;color:#0b1f33">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px">
     <tr><td align="center">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:16px;padding:32px">
         <tr><td>
-          <p style="margin:0 0 4px;font-size:20px;font-weight:bold;color:#0e5a50">DentiVara</p>
+          <p style="margin:0 0 4px;font-size:20px;font-weight:bold;color:#0369a1">DentiVara</p>
           <h1 style="margin:16px 0 12px;font-size:22px">Verify your email</h1>
           <p style="margin:0 0 12px;line-height:1.5">Hi ${escapeHtml(name)},</p>
           <p style="margin:0 0 20px;line-height:1.5">Welcome to DentiVara! To finish creating your account, enter this code on the verification page. It expires in 30 minutes.</p>
-          <p style="margin:0 0 24px;text-align:center"><span style="display:inline-block;background:#ebf6f2;color:#0b2420;font-size:32px;font-weight:bold;letter-spacing:8px;padding:14px 24px;border-radius:12px;font-family:'Courier New',monospace">${escapeHtml(code)}</span></p>
-          <p style="margin:0 0 8px;font-size:13px;color:#4a5f5b;line-height:1.5">Never share this code with anyone. DentiVara will never ask you for it.</p>
-          <p style="margin:0;font-size:13px;color:#4a5f5b;line-height:1.5">If you didn't sign up for DentiVara, you can ignore this email: the account is removed automatically if it isn't verified.</p>
+          <p style="margin:0 0 24px;text-align:center"><span style="display:inline-block;background:#f0f9ff;color:#0b1f33;font-size:32px;font-weight:bold;letter-spacing:8px;padding:14px 24px;border-radius:12px;font-family:'Courier New',monospace">${escapeHtml(code)}</span></p>
+          <p style="margin:0 0 8px;font-size:13px;color:#4a6680;line-height:1.5">Never share this code with anyone. DentiVara will never ask you for it.</p>
+          <p style="margin:0;font-size:13px;color:#4a6680;line-height:1.5">If you didn't sign up for DentiVara, you can ignore this email: the account is removed automatically if it isn't verified.</p>
         </td></tr>
       </table>
     </td></tr>

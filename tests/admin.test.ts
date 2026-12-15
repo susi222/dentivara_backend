@@ -18,6 +18,7 @@ vi.mock("../src/admin/queries", async (importOriginal) => {
     listStaff: vi.fn(),
     createAdmin: vi.fn(),
     deleteAdmin: vi.fn(),
+    changeRole: vi.fn(),
     userRole: vi.fn(),
   };
 });
@@ -46,6 +47,7 @@ import {
   suspendAccount,
   unlockAccount,
   deleteAdmin,
+  changeRole,
   getUser,
   listStaff,
   listUsers,
@@ -451,7 +453,9 @@ describe("account actions (super admins only)", () => {
     firstName: "Priya",
     lastName: "Sharma",
     email: "p@example.com",
-    suspendedAt: null,
+    suspendedAt: null as Date | null,
+    emailVerifiedAt: new Date("2026-11-01") as Date | null,
+    deletionRequestedAt: null as Date | null,
   };
   const post = (path: string, body?: object) =>
     request(app).post(path).set("Cookie", cookie).send(body);
@@ -470,9 +474,7 @@ describe("account actions (super admins only)", () => {
         post("/api/admin/accounts/u2/password", { password: "temp2026" }),
         request(app).delete("/api/admin/accounts/u2").set("Cookie", cookie),
       ]);
-      expect(responses.map((r) => r.status)).toEqual([
-        403, 403, 403, 403, 403,
-      ]);
+      expect(responses.map((r) => r.status)).toEqual([403, 403, 403, 403, 403]);
     }
     expect(suspendAccount).not.toHaveBeenCalled();
     expect(deleteAccount).not.toHaveBeenCalled();
@@ -617,6 +619,7 @@ describe("CSV downloads (super admins only)", () => {
         targetId: "u2",
         targetName: "Priya Sharma",
         targetEmail: "p@example.com",
+        detail: null,
         ip: "203.0.113.5",
         createdAt: new Date("2026-11-30T10:00:00Z"),
       },
@@ -626,7 +629,7 @@ describe("CSV downloads (super admins only)", () => {
       .set("Cookie", cookie);
     expect(res.status).toBe(200);
     expect(res.text).toContain(
-      "2026-11-30T10:00:00.000Z,user_viewed,Sam Jam,sam@example.com,admin,Priya Sharma,p@example.com,203.0.113.5",
+      "2026-11-30T10:00:00.000Z,user_viewed,Sam Jam,sam@example.com,admin,Priya Sharma,p@example.com,,203.0.113.5",
     );
   });
 
@@ -636,5 +639,95 @@ describe("CSV downloads (super admins only)", () => {
       .get("/api/admin/activity?from=yesterday")
       .set("Cookie", cookie);
     expect(res.status).toBe(400);
+  });
+});
+
+describe("changing a role (super admins only)", () => {
+  const applicant = {
+    id: "u2",
+    role: "user" as Role,
+    firstName: "Priya",
+    lastName: "Sharma",
+    email: "p@example.com",
+    suspendedAt: null as Date | null,
+    emailVerifiedAt: new Date("2026-11-01") as Date | null,
+    deletionRequestedAt: null as Date | null,
+  };
+  const setRole = (id: string, body: object) =>
+    request(app)
+      .post(`/api/admin/accounts/${id}/role`)
+      .set("Cookie", cookie)
+      .send(body);
+
+  beforeEach(() => {
+    vi.mocked(accountSummary).mockResolvedValue(applicant);
+  });
+
+  it("is refused to admins and applicants", async () => {
+    for (const role of ["admin", "user"] as const) {
+      signedInAs(role);
+      expect((await setRole("u2", { role: "admin" })).status).toBe(403);
+    }
+    expect(changeRole).not.toHaveBeenCalled();
+  });
+
+  it("makes an applicant an admin and logs it", async () => {
+    signedInAs("super_admin", "boss");
+    expect((await setRole("u2", { role: "admin" })).status).toBe(204);
+    expect(changeRole).toHaveBeenCalledWith("u2", "admin");
+    expect(vi.mocked(recordActivity).mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({
+        action: "admin_promoted",
+        target: { id: "u2", name: "Priya Sharma", email: "p@example.com" },
+      }),
+    );
+  });
+
+  it("makes an admin a regular user again and logs it", async () => {
+    signedInAs("super_admin", "boss");
+    vi.mocked(accountSummary).mockResolvedValue({
+      ...applicant,
+      role: "admin",
+    });
+    expect((await setRole("u2", { role: "user" })).status).toBe(204);
+    expect(changeRole).toHaveBeenCalledWith("u2", "user");
+    expect(vi.mocked(recordActivity).mock.calls.at(-1)?.[0].action).toBe(
+      "admin_demoted",
+    );
+  });
+
+  it("explains why a change can't be made", async () => {
+    signedInAs("super_admin", "boss");
+    const cases: [Partial<typeof applicant>, string, string][] = [
+      [{}, "user", "already a regular user"],
+      [{ role: "admin" }, "admin", "already an admin"],
+      [{ suspendedAt: new Date() }, "admin", "Reactivate"],
+      [{ deletionRequestedAt: new Date() }, "admin", "closed"],
+      [{ emailVerifiedAt: null }, "admin", "confirmed their email"],
+    ];
+    for (const [change, role, text] of cases) {
+      vi.mocked(accountSummary).mockResolvedValue({ ...applicant, ...change });
+      const res = await setRole("u2", { role });
+      expect(res.status).toBe(409);
+      expect(res.body.error).toContain(text);
+    }
+    expect(changeRole).not.toHaveBeenCalled();
+  });
+
+  it("never changes yourself or a super admin, and checks the body", async () => {
+    signedInAs("super_admin", "boss");
+    expect((await setRole("boss", { role: "admin" })).status).toBe(403);
+    vi.mocked(accountSummary).mockResolvedValue({
+      ...applicant,
+      role: "super_admin",
+    });
+    expect((await setRole("s2", { role: "user" })).status).toBe(403);
+    vi.mocked(accountSummary).mockResolvedValue(applicant);
+    for (const body of [{}, { role: "super_admin" }, { role: "admin", x: 1 }]) {
+      expect((await setRole("u2", body)).status).toBe(400);
+    }
+    vi.mocked(accountSummary).mockResolvedValue(null);
+    expect((await setRole("x", { role: "admin" })).status).toBe(404);
+    expect(changeRole).not.toHaveBeenCalled();
   });
 });
