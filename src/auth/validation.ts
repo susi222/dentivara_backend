@@ -116,24 +116,22 @@ const PASSWORD_HAS_EMAIL = "Can't include your email address.";
 export const NAME_MAX = 50;
 
 /**
- * Names from any country: letters in any script (Latin with accents, Devanagari, Arabic,
- * Chinese, Cyrillic and so on, with the combining marks and joiners some scripts need),
- * single spaces, hyphens, apostrophes and full stops between them ("Mary-Jane", "O'Brien",
- * "D’Souza", "J. R."). No digits, symbols, emoji or HTML. Must start with a letter, which
- * also keeps spreadsheet formulas (=, +, -, @) out of the CSV export.
+ * Names in English letters only (A-Z, no accents or other scripts), as the applicant writes them
+ * on CAAPID and their exam registrations. Single spaces, hyphens, apostrophes and full stops are
+ * allowed between the letters ("Mary-Jane", "O'Brien", "D’Souza", "J. R."). No digits, symbols,
+ * emoji or HTML. Must start with a letter, which also keeps spreadsheet formulas (=, +, -, @)
+ * out of the CSV export.
  */
-const NAME_PATTERN =
-  /^\p{L}[\p{L}\p{M}\u200C\u200D]*(?:(?:\. ?|[ '’-])[\p{L}\p{M}\u200C\u200D]+)*\.?$/u;
+const NAME_PATTERN = /^[A-Za-z]+(?:(?:\. ?|[ '’-])[A-Za-z]+)*\.?$/;
 
 /**
- * A first or last name: required, at most 50 characters, letters and name punctuation only.
- * Spaces are tidied (trimmed, runs collapsed) and the text normalised (NFC), so the same name
- * typed on different keyboards is stored the same way.
+ * A first or last name: required, at most 50 characters, English letters and name punctuation
+ * only. Spaces are tidied (trimmed, runs collapsed).
  */
 export const personName = (label: string) =>
   z
     .string()
-    .transform((value) => value.normalize("NFC").replace(/\s+/g, " ").trim())
+    .transform((value) => value.replace(/\s+/g, " ").trim())
     .pipe(
       z
         .string()
@@ -142,7 +140,7 @@ export const personName = (label: string) =>
           error: `${label} must be ${NAME_MAX} characters or fewer.`,
         })
         .regex(NAME_PATTERN, {
-          error: "Use letters only (- ' . allowed).",
+          error: "Use English letters only (A-Z, - ' . allowed).",
         }),
     );
 

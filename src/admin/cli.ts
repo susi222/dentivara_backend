@@ -14,7 +14,7 @@
  */
 import { createInterface } from "node:readline";
 import { hashPassword } from "../auth/password.js";
-import { PASSWORD_RULES } from "../auth/validation.js";
+import { PASSWORD_RULES, personName } from "../auth/validation.js";
 import { getPrisma } from "../db.js";
 
 const ENTER = ["\r", "\n"];
@@ -74,15 +74,26 @@ function askHidden(question: string): Promise<string> {
 async function main() {
   const args = process.argv.slice(2);
   const rawEmail = args[0] ?? process.env.SUPER_ADMIN_EMAIL;
-  const firstName = args[1] ?? process.env.SUPER_ADMIN_FIRST_NAME;
-  const lastName = args[2] ?? process.env.SUPER_ADMIN_LAST_NAME;
+  const rawFirstName = args[1] ?? process.env.SUPER_ADMIN_FIRST_NAME;
+  const rawLastName = args[2] ?? process.env.SUPER_ADMIN_LAST_NAME;
   const email = (rawEmail ?? "").trim().toLowerCase();
-  if (!email.includes("@") || !firstName || !lastName) {
+  if (!email.includes("@") || !rawFirstName || !rawLastName) {
     console.error(
       'Usage: npm run admin:create -- <email> "<first name>" "<last name>"',
     );
     process.exit(1);
   }
+  // The same name rules as the website.
+  const first = personName("First name").safeParse(rawFirstName);
+  const last = personName("Last name").safeParse(rawLastName);
+  const nameError = first.error?.issues[0] ?? last.error?.issues[0];
+  if (!first.success || !last.success) {
+    console.error(`Name: ${nameError?.message}`);
+    process.exit(1);
+  }
+  const firstName = first.data;
+  const lastName = last.data;
+
   const prisma = getPrisma();
   const existing = await prisma.user.findUnique({
     where: { email },

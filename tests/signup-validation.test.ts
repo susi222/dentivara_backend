@@ -17,28 +17,6 @@ describe("names", () => {
     ["D’Souza"],
     ["J. R. R."],
     ["St. John"],
-    ["José"],
-    ["Zoë"],
-    ["Nguyễn Văn"],
-    ["Łukasz"],
-    ["Müller"],
-    ["Ørsted"],
-    ["Søren"],
-    ["Çelik"],
-    ["İbrahim"],
-    ["Анна"],
-    ["Σοφία"],
-    ["محمد"],
-    ["דוד"],
-    ["सुष्मिता"],
-    ["ஸ்ரீ"],
-    ["శ్రీనివాస్"],
-    ["ശ്രീ"],
-    ["王"],
-    ["李小龙"],
-    ["さくら"],
-    ["김민준"],
-    ["สมชาย"],
     ["Li"],
     ["A"],
   ])("accepts %s", (name) => {
@@ -69,14 +47,38 @@ describe("names", () => {
     ["..."],
     ["   "],
     [""],
+    // English letters only: no accents and no other scripts.
+    ["José"],
+    ["Zoë"],
+    ["Nguyễn Văn"],
+    ["Łukasz"],
+    ["Müller"],
+    ["Ørsted"],
+    ["Søren"],
+    ["Çelik"],
+    ["İbrahim"],
+    ["Анна"],
+    ["Σοφία"],
+    ["محمد"],
+    ["דוד"],
+    ["सुष्मिता"],
+    ["ஸ்ரீ"],
+    ["శ్రీనివాస్"],
+    ["ശ്രീ"],
+    ["王"],
+    ["李小龙"],
+    ["さくら"],
+    ["김민준"],
+    ["สมชาย"],
+    ["Susmita सुष्मिता"],
+    // Looks like "Anna", but the first letter is Cyrillic.
+    ["\u0410nna"],
   ])("rejects %s", (name) => {
     expect(firstName.safeParse(name).success).toBe(false);
   });
 
-  it("tidies spaces and normalises the text", () => {
+  it("tidies spaces", () => {
     expect(firstName.parse("  Mary    Ann  ")).toBe("Mary Ann");
-    // "é" typed as e + combining accent is stored as the single letter é.
-    expect(firstName.parse("Jose\u0301")).toBe("José");
   });
 
   it("allows 50 characters, not 51", () => {
@@ -89,7 +91,7 @@ describe("names", () => {
 
   it("explains what is allowed", () => {
     expect(firstName.safeParse("<b>x</b>").error?.issues[0].message).toBe(
-      "Use letters only (- ' . allowed).",
+      "Use English letters only (A-Z, - ' . allowed).",
     );
   });
 });
