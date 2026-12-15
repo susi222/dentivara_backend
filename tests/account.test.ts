@@ -28,6 +28,7 @@ const applicant = {
   email: "priya@example.com",
   role: "user",
   termsVersion: TERMS_VERSION as string | null,
+  emailVerifiedAt: new Date("2026-12-01T00:00:00Z") as Date | null,
 };
 
 function signedInAs(row: typeof applicant) {

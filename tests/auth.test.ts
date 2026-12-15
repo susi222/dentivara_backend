@@ -10,6 +10,14 @@ const db = vi.hoisted(() => ({
     updateMany: vi.fn(),
   },
   session: { create: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() },
+  emailVerificationCode: {
+    updateMany: vi.fn(),
+    create: vi.fn(),
+    count: vi.fn(),
+    findFirst: vi.fn(),
+    deleteMany: vi.fn(),
+  },
+  $transaction: vi.fn(),
   auditLog: {
     create: vi.fn(),
     count: vi.fn(),
@@ -33,6 +41,7 @@ const validSignup = {
   firstName: "Priya",
   lastName: "Sharma",
   email: "Priya@Example.com",
+  phone: "+91 98765 43210",
   password: "dental2026",
   confirmPassword: "dental2026",
   acceptTerms: true,
@@ -46,6 +55,7 @@ const user = {
   role: "user",
   // They agreed to the current terms, so the app does not ask again.
   termsUpToDate: true,
+  emailVerified: true,
 };
 /** The same user as a database row. */
 const userRow = {
@@ -55,6 +65,7 @@ const userRow = {
   email: "priya@example.com",
   role: "user",
   termsVersion: TERMS_VERSION,
+  emailVerifiedAt: new Date("2026-12-01T00:00:00Z"),
 };
 
 /** The session token from a response's Set-Cookie header, if one was set. */
@@ -70,6 +81,9 @@ beforeEach(() => {
   db.auditLog.findMany.mockResolvedValue([]);
   db.user.updateMany.mockResolvedValue({ count: 1 });
   sendEmail.mockResolvedValue(undefined);
+  db.$transaction.mockImplementation((ops: unknown[]) => Promise.all(ops));
+  db.emailVerificationCode.updateMany.mockResolvedValue({ count: 1 });
+  db.emailVerificationCode.count.mockResolvedValue(0);
 });
 
 describe("validation", () => {
@@ -131,12 +145,13 @@ describe("password hashing", () => {
 describe("POST /api/auth/register", () => {
   it("creates the user with a hashed password and signs them in", async () => {
     db.user.findUnique.mockResolvedValue(null);
-    db.user.create.mockResolvedValue(userRow);
+    db.user.create.mockResolvedValue({ ...userRow, emailVerifiedAt: null });
 
     const res = await request(app).post("/api/auth/register").send(validSignup);
 
     expect(res.status).toBe(201);
-    expect(res.body).toEqual({ user });
+    // New accounts must confirm their email before using the rest of the app.
+    expect(res.body).toEqual({ user: { ...user, emailVerified: false } });
     expect(res.body.user).not.toHaveProperty("passwordHash");
 
     const { data } = db.user.create.mock.calls[0][0];
@@ -144,6 +159,8 @@ describe("POST /api/auth/register", () => {
       firstName: "Priya",
       lastName: "Sharma",
       email: "priya@example.com",
+      phone: "+91 98765 43210",
+      phoneKey: "+919876543210",
     });
     // When they agreed to the Terms and Privacy Policy is kept.
     expect(data.termsAcceptedAt).toBeInstanceOf(Date);
@@ -211,7 +228,9 @@ describe("POST /api/auth/register", () => {
   });
 
   it("prevents duplicate registrations with the same email", async () => {
-    db.user.findUnique.mockResolvedValue({ id: "existing" });
+    db.user.findUnique.mockImplementation(({ where }) =>
+      Promise.resolve(where.email ? { id: "existing" } : null),
+    );
 
     const res = await request(app).post("/api/auth/register").send(validSignup);
 
@@ -223,10 +242,13 @@ describe("POST /api/auth/register", () => {
   });
 
   it("points a closed account's email to logging in, which restores it", async () => {
-    db.user.findUnique.mockResolvedValue({
-      id: "existing",
-      deletionRequestedAt: new Date(),
-    });
+    db.user.findUnique.mockImplementation(({ where }) =>
+      Promise.resolve(
+        where.email
+          ? { id: "existing", deletionRequestedAt: new Date() }
+          : null,
+      ),
+    );
 
     const res = await request(app).post("/api/auth/register").send(validSignup);
 
@@ -745,9 +767,7 @@ describe("login attempt limits", () => {
       role: "admin",
       passwordHash: await hashPassword("dental2026"),
     });
-    const res = await request(app)
-      .post("/api/auth/login")
-      .send(credentials);
+    const res = await request(app).post("/api/auth/login").send(credentials);
     expect(res.status).toBe(429);
     expect(res.body).toEqual({
       message:
@@ -823,9 +843,7 @@ describe("login attempt limits", () => {
     db.auditLog.count.mockImplementation(({ where }) =>
       Promise.resolve(where.ip ? 20 : 0),
     );
-    const res = await request(app)
-      .post("/api/auth/login")
-      .send(credentials);
+    const res = await request(app).post("/api/auth/login").send(credentials);
     expect(res.status).toBe(429);
     expect(res.body.message).toContain("15 minutes");
   });
@@ -838,9 +856,7 @@ describe("login attempt limits", () => {
       role: "admin",
       passwordHash: await hashPassword("dental2026"),
     });
-    const res = await request(app)
-      .post("/api/auth/login")
-      .send(credentials);
+    const res = await request(app).post("/api/auth/login").send(credentials);
     expect(res.status).toBe(200);
   });
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { phoneNumber } from "./phone.js";
 
 /** Longest email address allowed (the standard's limit), and longest part before the @. */
 export const EMAIL_MAX = 254;
@@ -156,6 +157,7 @@ export const registerSchema = z
     firstName: personName("First name"),
     lastName: personName("Last name"),
     email,
+    phone: phoneNumber,
     password: newPassword,
     confirmPassword: z
       .string()

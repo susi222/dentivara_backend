@@ -4,6 +4,7 @@ const db = vi.hoisted(() => ({
   user: { findMany: vi.fn(), update: vi.fn(), delete: vi.fn() },
   session: { deleteMany: vi.fn() },
   passwordResetToken: { deleteMany: vi.fn() },
+  emailVerificationCode: { deleteMany: vi.fn() },
   savedSchool: { deleteMany: vi.fn() },
   appliedSchool: { deleteMany: vi.fn() },
   interviewPrepProgress: { deleteMany: vi.fn() },
@@ -26,6 +27,7 @@ beforeEach(() => {
   db.$transaction.mockResolvedValue([{ count: 0 }, { count: 0 }]);
   db.user.findMany.mockResolvedValue([]);
   db.passwordResetToken.deleteMany.mockResolvedValue({ count: 0 });
+  db.emailVerificationCode.deleteMany.mockResolvedValue({ count: 0 });
 });
 
 describe("grace period", () => {
@@ -87,17 +89,34 @@ describe("daily clean-up", () => {
     db.$transaction
       .mockResolvedValueOnce([{ count: 4 }, { count: 2 }])
       .mockResolvedValue([]);
-    db.user.findMany.mockResolvedValue([
-      { id: "u1", email: "a@example.com", role: "user" },
-      { id: "u2", email: "b@example.com", role: "user" },
-    ]);
+    db.user.findMany
+      .mockResolvedValueOnce([
+        { id: "u1", email: "a@example.com", role: "user" },
+        { id: "u2", email: "b@example.com", role: "user" },
+      ])
+      .mockResolvedValueOnce([
+        { id: "u3", email: "c@example.com", role: "user" },
+      ]);
     db.passwordResetToken.deleteMany.mockResolvedValue({ count: 3 });
+    db.emailVerificationCode.deleteMany.mockResolvedValue({ count: 5 });
     expect(await runCleanup(now)).toEqual({
       activity: 4,
       sessions: 2,
       resetTokens: 3,
+      verifyCodes: 5,
       accounts: 2,
+      unverified: 1,
     });
+    // Sign-ups never verified within 7 days are removed; staff and verified users are kept.
+    expect(db.user.findMany).toHaveBeenLastCalledWith({
+      where: {
+        role: "user",
+        emailVerifiedAt: null,
+        createdAt: { lte: new Date("2026-12-01T10:00:00Z") },
+      },
+      select: { id: true, email: true, role: true },
+    });
+    expect(db.user.delete).toHaveBeenCalledWith({ where: { id: "u3" } });
     expect(db.passwordResetToken.deleteMany).toHaveBeenCalledWith({
       where: { expiresAt: { lt: now } },
     });

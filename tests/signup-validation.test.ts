@@ -169,6 +169,7 @@ describe("sign-up form", () => {
     firstName: "Priya",
     lastName: "Sharma",
     email: "priya.sharma@example.com",
+    phone: "+1 555 123 4567",
     password: "dental2026",
     confirmPassword: "dental2026",
     acceptTerms: "true",

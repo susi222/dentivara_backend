@@ -22,6 +22,8 @@ export type SessionUser = {
   role: Role;
   /** False: an applicant who must agree to the updated terms before using the app. */
   termsUpToDate: boolean;
+  /** False: an applicant who hasn't entered the code emailed at sign-up yet. */
+  emailVerified: boolean;
 };
 
 /** Fields to select for a SessionUser; turn the row into one with toSessionUser. */
@@ -34,6 +36,7 @@ export const sessionUserSelect = {
   suspendedAt: true,
   deletionRequestedAt: true,
   termsVersion: true,
+  emailVerifiedAt: true,
 } as const;
 
 /** "First Last" (or just one of them when the other is empty). */
@@ -48,6 +51,7 @@ export function toSessionUser(user: {
   email: string;
   role: Role;
   termsVersion: string | null;
+  emailVerifiedAt: Date | null;
 }): SessionUser {
   return {
     id: user.id,
@@ -55,6 +59,8 @@ export function toSessionUser(user: {
     email: user.email,
     role: user.role,
     termsUpToDate: termsUpToDate(user),
+    // Staff accounts are made by a super admin, so only applicants verify their email.
+    emailVerified: user.role !== "user" || user.emailVerifiedAt != null,
   };
 }
 

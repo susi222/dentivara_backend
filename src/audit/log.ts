@@ -21,6 +21,8 @@ export const AUDIT_ACTIONS = [
   "activity_exported",
   // Account events, for every account (applicants too).
   "user_registered",
+  // An applicant entered the code emailed at sign-up.
+  "email_verified",
   "user_login",
   "user_login_failed",
   "logout",

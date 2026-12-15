@@ -31,6 +31,12 @@ const schema = z.object({
   RESEND_API_KEY: z.string().min(1).optional(),
   // The sender, e.g. "DentiVara <no-reply@mail.dentivara.com>".
   EMAIL_FROM: z.string().min(3).optional(),
+  // End-to-end tests only: with NODE_ENV=test, every emailed verification code is this one
+  // (the tests can't read the emails). Ignored in development and production.
+  TEST_EMAIL_CODE: z
+    .string()
+    .regex(/^\d{6}$/)
+    .optional(),
 });
 
 export const env = schema.parse(process.env);

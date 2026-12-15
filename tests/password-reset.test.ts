@@ -39,6 +39,7 @@ const account = {
   lastName: "Sharma",
   role: "user",
   termsVersion: TERMS_VERSION,
+  emailVerifiedAt: new Date("2026-12-01T00:00:00Z"),
   suspendedAt: null,
   deletionRequestedAt: null,
 };

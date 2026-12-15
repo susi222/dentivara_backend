@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/profile/queries", () => ({
   getProfile: vi.fn(),
   updateProfile: vi.fn(),
+  phoneTaken: vi.fn(),
 }));
 vi.mock("../src/applications/queries", async (importOriginal) => {
   const actual =
@@ -30,7 +31,7 @@ import {
   updateApplication,
 } from "../src/applications/queries";
 import { getSessionUser, SESSION_COOKIE } from "../src/auth/session";
-import { getProfile, updateProfile } from "../src/profile/queries";
+import { getProfile, phoneTaken, updateProfile } from "../src/profile/queries";
 
 const app = createApp();
 const cookie = `${SESSION_COOKIE}=token`;
@@ -41,6 +42,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(getSessionUser).mockResolvedValue({
     termsUpToDate: true,
+    emailVerified: true,
     id: "u1",
     name: "Priya Sharma",
     email: "p@example.com",
@@ -125,6 +127,20 @@ describe("GET/PATCH /api/profile", () => {
       .set("Cookie", cookie)
       .send({ state: "Texas" });
     expect(res.status).toBe(200);
+  });
+
+  it("refuses a phone number another account already uses", async () => {
+    vi.mocked(phoneTaken).mockResolvedValue(true);
+    const res = await request(app)
+      .patch("/api/profile")
+      .set("Cookie", cookie)
+      .send({ phone: "+91 98765 43210" });
+    expect(res.status).toBe(409);
+    expect(res.body.errors.phone).toEqual([
+      "An account with this phone number already exists. Log in instead, or use a different number.",
+    ]);
+    expect(phoneTaken).toHaveBeenCalledWith("+91 98765 43210", "u1");
+    expect(updateProfile).not.toHaveBeenCalled();
   });
 
   it("rejects invalid values with field errors", async () => {

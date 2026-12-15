@@ -68,6 +68,7 @@ const newAdmin = {
 function signedInAs(role: Role, id = "me") {
   vi.mocked(getSessionUser).mockResolvedValue({
     termsUpToDate: true,
+    emailVerified: true,
     id,
     name: "Signed In",
     email: "me@example.com",

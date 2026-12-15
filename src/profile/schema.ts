@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { phoneNumber } from "../auth/phone.js";
 import { personName } from "../auth/validation.js";
 
 /** U.S. states (and DC / Puerto Rico) for "State of residence", plus an option for abroad. */
@@ -92,17 +93,8 @@ export const profileUpdateSchema = z
     lastName: personName("Last name"),
     // Required: it can be changed but not cleared. (Stored as optional in the database, so
     // accounts from before this rule still load; the Profile page asks them to add one.)
-    phone: z.preprocess(
-      (value) => (value === null ? "" : value),
-      z
-        .string({ error: "Enter your phone number." })
-        .trim()
-        .min(1, { error: "Enter your phone number.", abort: true })
-        .max(30, { error: "Phone number is too long." })
-        .regex(/^\+?[\d\s().-]{7,30}$/, {
-          error: "Enter a valid phone number (digits, spaces, + - ( ) only).",
-        }),
-    ),
+    // With its country code, and not used by another account (checked by the route).
+    phone: z.preprocess((value) => (value === null ? "" : value), phoneNumber),
     state: optional(
       z.enum(STATE_OPTIONS, { error: "Choose a state from the list." }),
     ),

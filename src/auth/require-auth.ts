@@ -14,9 +14,35 @@ declare global {
 
 /**
  * Verifies the session cookie against the database. Responds 401 when the user is not signed
- * in; otherwise stores the user in res.locals.user and continues.
+ * in, and 403 { code: "email_unverified" } when they haven't verified their email yet;
+ * otherwise stores the user in res.locals.user and continues.
  */
 export async function requireAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const user = await getSessionUser(sessionToken(req));
+  if (!user) {
+    res.status(401).json({ error: "Please sign in to continue." });
+    return;
+  }
+  if (!user.emailVerified) {
+    res.status(403).json({
+      error: "Please verify your email address first.",
+      code: "email_unverified",
+    });
+    return;
+  }
+  res.locals.user = user;
+  next();
+}
+
+/**
+ * Like requireAuth, but also lets in applicants who haven't verified their email: for the
+ * routes they need to do that (who am I, enter the code, send a new code).
+ */
+export async function requireSignedIn(
   req: Request,
   res: Response,
   next: NextFunction,

@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth, signedInUserId } from "../auth/require-auth.js";
-import { getProfile, updateProfile } from "../profile/queries.js";
+import { DUPLICATE_PHONE } from "../auth/phone.js";
+import { Prisma } from "../generated/prisma/client.js";
+import { getProfile, phoneTaken, updateProfile } from "../profile/queries.js";
 import { profileUpdateSchema } from "../profile/schema.js";
 
 export const profileRouter = Router();
@@ -21,6 +23,7 @@ profileRouter.get("/", async (_req, res) => {
 /**
  * PATCH /api/profile - updates the fields sent (see profileUpdateSchema).
  * 200 { profile, readiness } | 400 { errors: { field: [message] } }
+ * | 409 { errors: { phone } } when another account uses that phone number
  */
 profileRouter.patch("/", async (req, res) => {
   const parsed = profileUpdateSchema.safeParse(req.body ?? {});
@@ -28,5 +31,24 @@ profileRouter.patch("/", async (req, res) => {
     res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
     return;
   }
-  res.json(await updateProfile(signedInUserId(res), parsed.data));
+  const userId = signedInUserId(res);
+  const taken = () =>
+    res.status(409).json({ errors: { phone: [DUPLICATE_PHONE] } });
+  if (parsed.data.phone && (await phoneTaken(parsed.data.phone, userId))) {
+    taken();
+    return;
+  }
+  try {
+    res.json(await updateProfile(userId, parsed.data));
+  } catch (error) {
+    // Two accounts saving the same number at the same moment: the unique index stops one.
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      taken();
+      return;
+    }
+    throw error;
+  }
 });

@@ -1,3 +1,4 @@
+import { waitUntil } from "@vercel/functions";
 import { Router } from "express";
 import { z } from "zod";
 import { cancelDeletion, deletionDate } from "../account/deletion.js";
@@ -18,6 +19,7 @@ import {
 import {
   ADMIN_ROLES,
   requireAuth,
+  requireSignedIn,
   signedInUserId,
 } from "../auth/require-auth.js";
 import {
@@ -36,8 +38,19 @@ import {
   forgotPasswordSchema,
   loginSchema,
   registerSchema,
+  resetCode,
   resetPasswordSchema,
 } from "../auth/validation.js";
+import {
+  checkVerificationCode,
+  createVerificationCode,
+  eraseAccount,
+  isUnconfirmed,
+  markEmailVerified,
+  verificationEmail,
+  verificationSendAllowed,
+} from "../auth/email-verification.js";
+import { DUPLICATE_PHONE, phoneKey } from "../auth/phone.js";
 import {
   checkResetCode,
   completeReset,
@@ -72,14 +85,40 @@ const RESET_SENT =
   "If an account exists for that email, we've sent it a 6-digit code. It expires in 10 minutes.";
 const CODE_INVALID =
   "That code is wrong or has expired. Check the latest email, or ask for a new code.";
+const VERIFY_CODE_INVALID =
+  "That code is wrong or has expired. Check the latest email, or send a new code.";
+const VERIFY_TOO_MANY =
+  "You've asked for several codes in a short time. Please wait 15 minutes, then try again.";
+const VERIFY_SEND_FAILED =
+  "We couldn't send the email just now. Please try again in a minute.";
+
+/** Emails a new verification code; false if the email provider refused it. */
+async function sendVerificationCode(user: {
+  id: string;
+  email: string;
+  firstName: string;
+}) {
+  try {
+    const code = await createVerificationCode(user.id);
+    await sendEmail(verificationEmail(user.email, user.firstName, code));
+    return true;
+  } catch (error) {
+    console.error("Could not send a verification email", error);
+    return false;
+  }
+}
+
 /** The "Forgot password" answer always takes at least this long (see the route). */
 const FORGOT_MIN_MS = 1000;
 
 export const authRouter = Router();
 
 /**
- * POST /api/auth/register  { firstName, lastName, email, password, confirmPassword, acceptTerms }
- * 201 { user } and a session cookie | 400 { errors } | 409 { errors: { email } }
+ * POST /api/auth/register
+ *   { firstName, lastName, email, phone, password, confirmPassword, acceptTerms }
+ * 201 { user } and a session cookie; a 6-digit code is emailed, and the applicant must enter it
+ * (POST /api/auth/verify-email) before the rest of the API accepts them.
+ * | 400 { errors } | 409 { errors: { email?, phone? } } when an account already uses either.
  */
 authRouter.post("/register", async (req, res) => {
   const parsed = registerSchema.safeParse(req.body ?? {});
@@ -88,24 +127,53 @@ authRouter.post("/register", async (req, res) => {
     return;
   }
 
-  const { firstName, lastName, email, password } = parsed.data;
+  const { firstName, lastName, email, phone, password } = parsed.data;
   const prisma = getPrisma();
-  const duplicate = () =>
-    res.status(409).json({ errors: { email: [DUPLICATE_EMAIL] } });
+  const key = phoneKey(phone);
 
-  const existing = await prisma.user.findUnique({
-    where: { email },
-    select: { id: true, deletionRequestedAt: true },
-  });
-  if (existing?.deletionRequestedAt) {
-    // A closed account in its grace period: signing in restores it.
-    res.status(409).json({ errors: { email: [CLOSING_EMAIL] } });
+  const owner = {
+    id: true,
+    email: true,
+    role: true,
+    emailVerifiedAt: true,
+    deletionRequestedAt: true,
+  } as const;
+  /**
+   * The accounts already using this email or phone number: `errors` names the fields taken by
+   * confirmed accounts (409). Accounts whose email was never confirmed don't hold either:
+   * nobody proved the email was theirs (e.g. a typo in it), so they are `replaceable`.
+   */
+  const duplicates = async () => {
+    const [byEmail, byPhone] = await Promise.all([
+      prisma.user.findUnique({ where: { email }, select: owner }),
+      prisma.user.findUnique({ where: { phoneKey: key }, select: owner }),
+    ]);
+    const errors: Record<string, string[]> = {};
+    if (byEmail && !isUnconfirmed(byEmail)) {
+      // A closed account in its grace period: signing in restores it.
+      errors.email = [
+        byEmail.deletionRequestedAt ? CLOSING_EMAIL : DUPLICATE_EMAIL,
+      ];
+    }
+    if (byPhone && !isUnconfirmed(byPhone)) errors.phone = [DUPLICATE_PHONE];
+    const replaceable = [byEmail, byPhone].filter(
+      (row, i, rows) =>
+        row &&
+        isUnconfirmed(row) &&
+        rows.findIndex((r) => r?.id === row.id) === i,
+    ) as NonNullable<typeof byEmail>[];
+    return {
+      errors: Object.keys(errors).length ? errors : null,
+      replaceable,
+    };
+  };
+
+  const { errors: taken, replaceable } = await duplicates();
+  if (taken) {
+    res.status(409).json({ errors: taken });
     return;
   }
-  if (existing) {
-    duplicate();
-    return;
-  }
+  for (const account of replaceable) await eraseAccount(account);
 
   let user: SessionUser;
   try {
@@ -114,6 +182,8 @@ authRouter.post("/register", async (req, res) => {
         firstName,
         lastName,
         email,
+        phone,
+        phoneKey: key,
         passwordHash: await hashPassword(password),
         termsAcceptedAt: new Date(),
         termsVersion: TERMS_VERSION,
@@ -123,19 +193,29 @@ authRouter.post("/register", async (req, res) => {
     });
     user = toSessionUser(created);
   } catch (error) {
-    // Two sign-ups with the same email at the same moment: the unique index rejects the second.
+    // Two sign-ups with the same email or phone at the same moment: the unique index rejects
+    // the second.
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2002"
     ) {
-      duplicate();
+      res.status(409).json({
+        errors: (await duplicates()).errors ?? { email: [DUPLICATE_EMAIL] },
+      });
       return;
     }
     throw error;
   }
 
-  await createSession(res, user.id);
-  await recordActivity({ action: "user_registered", req, actor: user });
+  // The code is made and emailed in the background: Gmail can take several seconds, and the
+  // sign-up page shouldn't wait for it. If it fails, the account is still made: the
+  // verification page can send a new code. (On Vercel, waitUntil keeps the function running
+  // until the email is sent.)
+  waitUntil(sendVerificationCode({ id: user.id, email, firstName }));
+  await Promise.all([
+    createSession(res, user.id),
+    recordActivity({ action: "user_registered", req, actor: user }),
+  ]);
   res.status(201).json({ user });
 });
 
@@ -462,7 +542,70 @@ authRouter.post("/logout", async (req, res) => {
   res.status(204).end();
 });
 
-/** GET /api/auth/me - 200 { user } for the signed-in user | 401. */
-authRouter.get("/me", requireAuth, (_req, res) => {
+/**
+ * POST /api/auth/verify-email { code } - the signed-in applicant enters the code emailed at
+ * sign-up. 200 { user } (now verified; also when they already were) | 400 { errors } for a
+ * malformed code | 400 { message, code: "invalid_code" } for a wrong, expired or used-up one
+ * (each code allows 5 tries) | 401.
+ */
+authRouter.post("/verify-email", requireSignedIn, async (req, res) => {
+  const user = res.locals.user!;
+  if (user.emailVerified) {
+    res.json({ user });
+    return;
+  }
+  const parsed = z.object({ code: resetCode }).safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
+    return;
+  }
+  if (!(await checkVerificationCode(user.id, parsed.data.code))) {
+    res
+      .status(400)
+      .json({ message: VERIFY_CODE_INVALID, code: "invalid_code" });
+    return;
+  }
+  await markEmailVerified(user.id);
+  const verified = { ...user, emailVerified: true };
+  await recordActivity({ action: "email_verified", req, actor: verified });
+  res.json({ user: verified });
+});
+
+/**
+ * POST /api/auth/resend-verification - emails the signed-in applicant a new code (the earlier
+ * ones stop working). 200 { message } | 429 { message } past 4 codes in 15 minutes
+ * | 502 { message } if the email couldn't be sent | 401.
+ */
+authRouter.post("/resend-verification", requireSignedIn, async (_req, res) => {
+  const user = res.locals.user!;
+  if (user.emailVerified) {
+    res.json({ message: "Your email is already verified." });
+    return;
+  }
+  if (!(await verificationSendAllowed(user.id))) {
+    res.status(429).json({ message: VERIFY_TOO_MANY });
+    return;
+  }
+  const row = await getPrisma().user.findUnique({
+    where: { id: user.id },
+    select: { firstName: true },
+  });
+  const sent = await sendVerificationCode({
+    id: user.id,
+    email: user.email,
+    firstName: row?.firstName ?? "",
+  });
+  if (!sent) {
+    res.status(502).json({ message: VERIFY_SEND_FAILED });
+    return;
+  }
+  res.json({ message: `We've sent a new code to ${user.email}.` });
+});
+
+/**
+ * GET /api/auth/me - 200 { user } for the signed-in user (also before they verify their email:
+ * `emailVerified` says whether they have) | 401.
+ */
+authRouter.get("/me", requireSignedIn, (_req, res) => {
   res.json({ user: res.locals.user });
 });

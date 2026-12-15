@@ -32,6 +32,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(getSessionUser).mockResolvedValue({
     termsUpToDate: true,
+    emailVerified: true,
     id: "u1",
     name: "Priya Sharma",
     email: "p@example.com",
