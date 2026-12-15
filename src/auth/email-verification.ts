@@ -76,16 +76,24 @@ export async function verificationSendAllowed(
   return sent < MAX_VERIFY_SENDS;
 }
 
+function sameText(a: string, b: string) {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
 /**
- * Checks a code the user typed against their newest code. Every check uses up one of its
- * MAX_VERIFY_ATTEMPTS (counted in the database before comparing, so guesses sent at the same
- * time can't get past the limit). A wrong, expired or used-up code all return false.
+ * Checks a code the user typed against their newest code: "emailed" when it matches, "master"
+ * when it is the QA master code (MASTER_EMAIL_CODE, if set), false otherwise. Every check uses
+ * up one of the code's MAX_VERIFY_ATTEMPTS (counted in the database before comparing, so
+ * guesses sent at the same time can't get past the limit), the master code's included, so it
+ * can't be guessed either. A wrong, expired or used-up code all return false.
  */
 export async function checkVerificationCode(
   userId: string,
   code: string,
   now = new Date(),
-): Promise<boolean> {
+): Promise<"emailed" | "master" | false> {
   const prisma = getPrisma();
   const row = await prisma.emailVerificationCode.findFirst({
     where: { userId, expiresAt: { gt: now } },
@@ -100,9 +108,24 @@ export async function checkVerificationCode(
   });
   if (count === 0) return false;
 
-  const given = Buffer.from(hashResetCode(userId, code));
-  const stored = Buffer.from(row.codeHash);
-  return given.length === stored.length && timingSafeEqual(given, stored);
+  if (sameText(hashResetCode(userId, code), row.codeHash)) return "emailed";
+  if (env.MASTER_EMAIL_CODE && sameText(code, env.MASTER_EMAIL_CODE)) {
+    return "master";
+  }
+  return false;
+}
+
+/**
+ * Whether mail to this address can arrive. Domains reserved for examples and tests
+ * (example.com, *.test, *.invalid, ...; RFC 2606) never receive mail: sending there would
+ * only bounce back to our mailbox and use up the daily sending limit.
+ */
+export function canReceiveEmail(email: string): boolean {
+  const domain = email.split("@").pop()?.toLowerCase() ?? "";
+  return !(
+    /^example\.(com|net|org)$/.test(domain) ||
+    /(^|\.)(test|invalid|example|localhost)$/.test(domain)
+  );
 }
 
 /** Marks the email as verified and removes the user's codes. */

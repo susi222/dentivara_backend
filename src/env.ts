@@ -37,6 +37,13 @@ const schema = z.object({
     .string()
     .regex(/^\d{6}$/)
     .optional(),
+  // TEMPORARY, for QA: a 6-digit code that confirms ANY email at sign-up, in every environment
+  // (live too). Leave it unset to turn it off; remove it when QA is done. Wrong tries still count
+  // toward each code's limit, and every use is in the activity log.
+  MASTER_EMAIL_CODE: z
+    .string()
+    .regex(/^\d{6}$/, { error: "MASTER_EMAIL_CODE must be 6 digits." })
+    .optional(),
 });
 
 export const env = schema.parse(process.env);

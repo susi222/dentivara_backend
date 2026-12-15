@@ -1,5 +1,5 @@
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // --- Mock database: only the calls sign-up and email verification make ---
 const db = vi.hoisted(() => ({
@@ -36,6 +36,8 @@ const sendEmail = vi.hoisted(() => vi.fn());
 vi.mock("../src/email/send", () => ({ sendEmail }));
 
 import { createApp } from "../src/app";
+import { canReceiveEmail } from "../src/auth/email-verification";
+import { env } from "../src/env";
 import { DUPLICATE_PHONE, phoneKey, phoneNumber } from "../src/auth/phone";
 import { hashResetCode } from "../src/auth/password-reset";
 import { SESSION_COOKIE } from "../src/auth/session";
@@ -48,7 +50,7 @@ const cookie = `${SESSION_COOKIE}=token`;
 const signup = {
   firstName: "Priya",
   lastName: "Sharma",
-  email: "priya@example.com",
+  email: "priya@mailbox.org",
   phone: "+91 98765 43210",
   password: "dental2026",
   confirmPassword: "dental2026",
@@ -59,7 +61,7 @@ const row = {
   id: "u1",
   firstName: "Priya",
   lastName: "Sharma",
-  email: "priya@example.com",
+  email: "priya@mailbox.org",
   role: "user",
   termsVersion: TERMS_VERSION,
   emailVerifiedAt: null as Date | null,
@@ -209,7 +211,7 @@ describe("verification email at sign-up", () => {
 
     expect(sendEmail).toHaveBeenCalledTimes(1);
     const email = sendEmail.mock.calls[0][0];
-    expect(email.to).toBe("priya@example.com");
+    expect(email.to).toBe("priya@mailbox.org");
     const code = email.subject.match(
       /^(\d{6}) is your DentiVara verification code$/,
     )?.[1];
@@ -356,7 +358,7 @@ describe("POST /api/auth/resend-verification", () => {
       .set("Cookie", cookie);
     expect(res.status).toBe(200);
     expect(res.body.message).toBe(
-      "We've sent a new code to priya@example.com.",
+      "We've sent a new code to priya@mailbox.org.",
     );
     expect(sendEmail).toHaveBeenCalledTimes(1);
     // Earlier codes stop working.
@@ -387,5 +389,72 @@ describe("POST /api/auth/resend-verification", () => {
       .post("/api/auth/resend-verification")
       .set("Cookie", cookie);
     expect(res.status).toBe(502);
+  });
+});
+
+describe("QA master code (MASTER_EMAIL_CODE)", () => {
+  const verify = (code: string) =>
+    request(app)
+      .post("/api/auth/verify-email")
+      .set("Cookie", cookie)
+      .send({ code });
+
+  afterEach(() => {
+    env.MASTER_EMAIL_CODE = undefined;
+  });
+
+  it("confirms any email when it is set, and the activity log says so", async () => {
+    env.MASTER_EMAIL_CODE = "135790";
+    signedInAs();
+    storedCode("482913");
+    const res = await verify("135790");
+    expect(res.status).toBe(200);
+    expect(res.body.user.emailVerified).toBe(true);
+    const entry = db.auditLog.create.mock.calls.at(-1)?.[0].data;
+    expect(entry).toMatchObject({
+      action: "email_verified",
+      detail: "with the QA master code",
+    });
+  });
+
+  it("the emailed code still works, and is logged without the note", async () => {
+    env.MASTER_EMAIL_CODE = "135790";
+    signedInAs();
+    storedCode("482913");
+    expect((await verify("482913")).status).toBe(200);
+    expect(db.auditLog.create.mock.calls.at(-1)?.[0].data.detail).toBeNull();
+  });
+
+  it("does nothing when it isn't set", async () => {
+    signedInAs();
+    storedCode("482913");
+    expect((await verify("135790")).status).toBe(400);
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("can't be guessed: tries count toward the code's 5-try limit", async () => {
+    env.MASTER_EMAIL_CODE = "135790";
+    signedInAs();
+    storedCode("482913", false);
+    expect((await verify("135790")).status).toBe(400);
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("test addresses", () => {
+  it("get no email (it could never arrive); real addresses do", async () => {
+    expect(canReceiveEmail("qa1@example.com")).toBe(false);
+    expect(canReceiveEmail("a@sub.example.org")).toBe(true);
+    expect(canReceiveEmail("a@mail.test")).toBe(false);
+    expect(canReceiveEmail("a@nowhere.invalid")).toBe(false);
+    expect(canReceiveEmail("a@gmail.com")).toBe(true);
+    expect(canReceiveEmail("a@examples.com")).toBe(true);
+
+    const res = await request(app)
+      .post("/api/auth/register")
+      .send({ ...signup, email: "qa1@example.com" });
+    expect(res.status).toBe(201);
+    expect(db.emailVerificationCode.create).toHaveBeenCalled();
+    expect(sendEmail).not.toHaveBeenCalled();
   });
 });

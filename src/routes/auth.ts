@@ -42,6 +42,7 @@ import {
   resetPasswordSchema,
 } from "../auth/validation.js";
 import {
+  canReceiveEmail,
   checkVerificationCode,
   createVerificationCode,
   eraseAccount,
@@ -100,7 +101,10 @@ async function sendVerificationCode(user: {
 }) {
   try {
     const code = await createVerificationCode(user.id);
-    await sendEmail(verificationEmail(user.email, user.firstName, code));
+    // Test addresses (example.com etc.) can't receive it: QA confirms those with the master code.
+    if (canReceiveEmail(user.email)) {
+      await sendEmail(verificationEmail(user.email, user.firstName, code));
+    }
     return true;
   } catch (error) {
     console.error("Could not send a verification email", error);
@@ -573,7 +577,8 @@ authRouter.post("/verify-email", requireSignedIn, async (req, res) => {
     res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
     return;
   }
-  if (!(await checkVerificationCode(user.id, parsed.data.code))) {
+  const match = await checkVerificationCode(user.id, parsed.data.code);
+  if (!match) {
     res
       .status(400)
       .json({ message: VERIFY_CODE_INVALID, code: "invalid_code" });
@@ -581,7 +586,12 @@ authRouter.post("/verify-email", requireSignedIn, async (req, res) => {
   }
   await markEmailVerified(user.id);
   const verified = { ...user, emailVerified: true };
-  await recordActivity({ action: "email_verified", req, actor: verified });
+  await recordActivity({
+    action: "email_verified",
+    req,
+    actor: verified,
+    detail: match === "master" ? "with the QA master code" : null,
+  });
   res.json({ user: verified });
 });
 
