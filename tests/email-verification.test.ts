@@ -21,6 +21,14 @@ const db = vi.hoisted(() => ({
     deleteMany: vi.fn(),
   },
   savedSchool: { findMany: vi.fn(), deleteMany: vi.fn() },
+  pendingSignup: {
+    deleteMany: vi.fn(),
+    create: vi.fn(),
+    findUnique: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    delete: vi.fn(),
+  },
   auditLog: {
     create: vi.fn(),
     count: vi.fn(),
@@ -41,6 +49,8 @@ import { env } from "../src/env";
 import { DUPLICATE_PHONE, phoneKey, phoneNumber } from "../src/auth/phone";
 import { hashResetCode } from "../src/auth/password-reset";
 import { SESSION_COOKIE } from "../src/auth/session";
+import { SIGNUP_COOKIE } from "../src/auth/pending-signup";
+import { hashPassword } from "../src/auth/password";
 import { registerSchema } from "../src/auth/validation";
 import { TERMS_VERSION } from "../src/legal/terms";
 
@@ -100,7 +110,30 @@ beforeEach(() => {
   db.emailVerificationCode.updateMany.mockResolvedValue({ count: 1 });
   db.emailVerificationCode.count.mockResolvedValue(0);
   sendEmail.mockResolvedValue(undefined);
+  db.pendingSignup.findUnique.mockResolvedValue(null);
+  db.pendingSignup.updateMany.mockResolvedValue({ count: 1 });
 });
+
+/** This browser's pending sign-up (p1), with code 482913 emailed. */
+const pendingRow = (over: Record<string, unknown> = {}) => ({
+  id: "p1",
+  email: "priya@mailbox.org",
+  firstName: "Priya",
+  lastName: "Sharma",
+  phone: "+91 98765 43210",
+  phoneKey: "+919876543210",
+  passwordHash: "hash",
+  termsVersion: TERMS_VERSION,
+  codeHash: hashResetCode("p1", "482913"),
+  codeExpiresAt: new Date(Date.now() + 60_000),
+  attempts: 0,
+  sends: 1,
+  sendWindowStart: new Date(),
+  createdAt: new Date(),
+  expiresAt: new Date(Date.now() + 60_000),
+  ...over,
+});
+const signupCookie = `${SIGNUP_COOKIE}=tok`;
 
 describe("phone number at sign-up", () => {
   it("is required", () => {
@@ -168,9 +201,18 @@ describe("phone number at sign-up", () => {
       Promise.resolve(where.phoneKey ? unconfirmed : null),
     );
     const res = await request(app).post("/api/auth/register").send(signup);
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(202);
     expect(db.user.delete).toHaveBeenCalledWith({ where: { id: "u9" } });
-    expect(db.user.create).toHaveBeenCalled();
+    expect(db.pendingSignup.create).toHaveBeenCalled();
+  });
+
+  it("replaces an earlier pending sign-up with the same email or phone number", async () => {
+    await request(app).post("/api/auth/register").send(signup);
+    expect(db.pendingSignup.deleteMany).toHaveBeenCalledWith({
+      where: {
+        OR: [{ email: "priya@mailbox.org" }, { phoneKey: "+919876543210" }],
+      },
+    });
   });
 
   it("keeps a confirmed account's number, and doesn't touch that account", async () => {
@@ -204,10 +246,11 @@ describe("phone number at sign-up", () => {
 });
 
 describe("verification email at sign-up", () => {
-  it("emails a 6-digit code and returns the account as not yet verified", async () => {
+  it("emails a 6-digit code, and makes no account until it is entered", async () => {
     const res = await request(app).post("/api/auth/register").send(signup);
-    expect(res.status).toBe(201);
-    expect(res.body.user.emailVerified).toBe(false);
+    expect(res.status).toBe(202);
+    expect(res.body).toEqual({ email: "priya@mailbox.org" });
+    expect(db.user.create).not.toHaveBeenCalled();
 
     expect(sendEmail).toHaveBeenCalledTimes(1);
     const email = sendEmail.mock.calls[0][0];
@@ -217,17 +260,21 @@ describe("verification email at sign-up", () => {
     )?.[1];
     expect(code).toBeDefined();
     expect(email.text).toContain(code);
-    // Only a hash of the code is stored.
-    const { data } = db.emailVerificationCode.create.mock.calls[0][0];
-    expect(data.codeHash).toBe(hashResetCode("u1", code!));
+    // Only a hash of the code is stored, with the pending sign-up.
+    const { data } = db.pendingSignup.create.mock.calls[0][0];
+    expect(data.codeHash).toBe(hashResetCode(data.id, code!));
     expect(data.codeHash).not.toContain(code);
+    // It waits 24 hours at most.
+    expect(data.expiresAt.getTime() - Date.now()).toBeGreaterThan(
+      23 * 60 * 60 * 1000,
+    );
   });
 
-  it("still creates the account when the email can't be sent", async () => {
+  it("still keeps the sign-up when the email can't be sent (a new code can be asked for)", async () => {
     sendEmail.mockRejectedValue(new Error("SMTP down"));
     vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await request(app).post("/api/auth/register").send(signup);
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(202);
   });
 });
 
@@ -341,11 +388,133 @@ describe("POST /api/auth/verify-email", () => {
     expect(db.emailVerificationCode.findFirst).not.toHaveBeenCalled();
   });
 
-  it("needs a signed-in user", async () => {
+  it("says the sign-up has expired when there is neither a session nor a pending sign-up", async () => {
     const res = await request(app)
       .post("/api/auth/verify-email")
       .send({ code: "482913" });
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe("signup_expired");
+  });
+});
+
+describe("a pending sign-up", () => {
+  const verify = (code: string) =>
+    request(app)
+      .post("/api/auth/verify-email")
+      .set("Cookie", signupCookie)
+      .send({ code });
+
+  it("becomes a verified account with the right code", async () => {
+    db.pendingSignup.findUnique.mockResolvedValue(pendingRow());
+    db.user.create.mockResolvedValue({ ...row, emailVerifiedAt: new Date() });
+    const res = await verify("482913");
+    expect(res.status).toBe(201);
+    expect(res.body.user).toMatchObject({ id: "u1", emailVerified: true });
+    expect(db.user.create.mock.calls[0][0].data.emailVerifiedAt).toBeInstanceOf(
+      Date,
+    );
+    expect(db.pendingSignup.delete).toHaveBeenCalledWith({
+      where: { id: "p1" },
+    });
+    expect(db.session.create).toHaveBeenCalled();
+    expect(logged()).toEqual(["user_registered"]);
+  });
+
+  it("makes no account with a wrong code", async () => {
+    db.pendingSignup.findUnique.mockResolvedValue(pendingRow());
+    const res = await verify("111111");
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("invalid_code");
+    expect(db.user.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses even the right code after 5 tries, or once the code has expired", async () => {
+    db.pendingSignup.findUnique.mockResolvedValue(pendingRow());
+    db.pendingSignup.updateMany.mockResolvedValue({ count: 0 });
+    expect((await verify("482913")).status).toBe(400);
+    expect(db.pendingSignup.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "p1",
+        codeExpiresAt: { gt: expect.any(Date) },
+        attempts: { lt: 5 },
+      },
+      data: { attempts: { increment: 1 } },
+    });
+    expect(db.user.create).not.toHaveBeenCalled();
+  });
+
+  it("is gone after 24 hours", async () => {
+    db.pendingSignup.findUnique.mockResolvedValue(
+      pendingRow({ expiresAt: new Date(Date.now() - 1000) }),
+    );
+    const res = await verify("482913");
+    expect(res.status).toBe(404);
+    expect(db.user.create).not.toHaveBeenCalled();
+  });
+
+  it("accepts the QA master code when it is set, and the log says so", async () => {
+    env.MASTER_EMAIL_CODE = "135790";
+    try {
+      db.pendingSignup.findUnique.mockResolvedValue(pendingRow());
+      db.user.create.mockResolvedValue({ ...row, emailVerifiedAt: new Date() });
+      expect((await verify("135790")).status).toBe(201);
+      expect(db.auditLog.create.mock.calls.at(-1)?.[0].data).toMatchObject({
+        action: "user_registered",
+        detail: "email confirmed with the QA master code",
+      });
+    } finally {
+      env.MASTER_EMAIL_CODE = undefined;
+    }
+  });
+
+  it("can get a new code, up to 4 in 15 minutes", async () => {
+    db.pendingSignup.findUnique.mockResolvedValue(pendingRow());
+    const res = await request(app)
+      .post("/api/auth/resend-verification")
+      .set("Cookie", signupCookie);
+    expect(res.status).toBe(200);
+    expect(res.body.message).toBe(
+      "We've sent a new code to priya@mailbox.org.",
+    );
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    expect(db.pendingSignup.update.mock.calls[0][0].data).toMatchObject({
+      attempts: 0,
+      sends: { increment: 1 },
+    });
+
+    db.pendingSignup.findUnique.mockResolvedValue(pendingRow({ sends: 4 }));
+    const again = await request(app)
+      .post("/api/auth/resend-verification")
+      .set("Cookie", signupCookie);
+    expect(again.status).toBe(429);
+  });
+
+  it("tells the verification page its email, and can be cancelled", async () => {
+    db.pendingSignup.findUnique.mockResolvedValue(pendingRow());
+    const res = await request(app)
+      .get("/api/auth/signup")
+      .set("Cookie", signupCookie);
+    expect(res.body).toEqual({ email: "priya@mailbox.org" });
+
+    const del = await request(app)
+      .delete("/api/auth/signup")
+      .set("Cookie", signupCookie);
+    expect(del.status).toBe(204);
+    expect(db.pendingSignup.deleteMany).toHaveBeenCalled();
+  });
+
+  it("logging in with its email and password leads back to the code page", async () => {
+    db.pendingSignup.findUnique.mockResolvedValue(
+      pendingRow({ passwordHash: await hashPassword("dental2026") }),
+    );
+    const res = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "priya@mailbox.org", password: "dental2026" });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("verify_email");
+    const cookies = ([] as string[]).concat(res.headers["set-cookie"] ?? []);
+    expect(cookies.some((c) => c.startsWith(`${SIGNUP_COOKIE}=`))).toBe(true);
+    expect(cookies.some((c) => c.startsWith(`${SESSION_COOKIE}=`))).toBe(false);
   });
 });
 
@@ -453,8 +622,8 @@ describe("test addresses", () => {
     const res = await request(app)
       .post("/api/auth/register")
       .send({ ...signup, email: "qa1@example.com" });
-    expect(res.status).toBe(201);
-    expect(db.emailVerificationCode.create).toHaveBeenCalled();
+    expect(res.status).toBe(202);
+    expect(db.pendingSignup.create).toHaveBeenCalled();
     expect(sendEmail).not.toHaveBeenCalled();
   });
 });

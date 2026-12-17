@@ -7,6 +7,7 @@ import { preparationReadiness } from "../readiness/calculate.js";
 
 import { deletionDate } from "../account/deletion.js";
 import { hashPassword } from "../auth/password.js";
+import { isPerson, PEOPLE_ROLES, type AssignableRole } from "../auth/roles.js";
 import { eraseFromActivityLog } from "../audit/privacy.js";
 import {
   pageOfUsers,
@@ -93,10 +94,13 @@ export async function exportUsers(options: UserListOptions) {
   return sortedUsers(rows.map(toAdminUser), options);
 }
 
-/** One applicant's full profile and their applications, or null if there is no such applicant. */
+/**
+ * One applicant's or instructor's full profile and their applications, or null if there is no
+ * such account (staff accounts are not shown here).
+ */
 export async function getUser(id: string) {
   const row = await getPrisma().user.findFirst({
-    where: { id, role: "user" },
+    where: { id, role: { in: [...PEOPLE_ROLES] } },
     select: adminUserSelect,
   });
   if (!row) return null;
@@ -233,12 +237,12 @@ export async function accountSummary(id: string) {
 }
 
 /**
- * Makes an account an admin or a regular user again, and signs it out everywhere so the next
- * sign-in starts with the new role (and its session length). Their profile and applications
- * are kept either way. A former admin becoming a user counts as verified: a super admin set
- * up that email.
+ * Gives an account a new role (user, admin or one of the instructors) and signs it out
+ * everywhere, so the next sign-in starts with the new role (its pages and session length).
+ * Their profile and applications are kept either way. A former admin who gets a non-staff role
+ * counts as verified: a super admin set up that email.
  */
-export async function changeRole(id: string, role: "admin" | "user") {
+export async function changeRole(id: string, role: AssignableRole) {
   const prisma = getPrisma();
   const verified = await prisma.user.findUnique({
     where: { id },
@@ -249,7 +253,7 @@ export async function changeRole(id: string, role: "admin" | "user") {
       where: { id },
       data: {
         role,
-        ...(role === "user" && !verified?.emailVerifiedAt
+        ...(role !== "admin" && !verified?.emailVerifiedAt
           ? { emailVerifiedAt: new Date() }
           : {}),
       },
@@ -296,8 +300,8 @@ export async function unlockAccount(id: string) {
 }
 
 /**
- * Deletes the account and everything that belongs to it. For an applicant, their name and
- * email are also removed from the activity log (staff keep theirs, as a record of who did what).
+ * Deletes the account and everything that belongs to it. For an applicant or instructor, their
+ * name and email are also removed from the activity log (staff keep theirs, as a record of who did what).
  */
 export async function deleteAccount(account: {
   id: string;
@@ -307,7 +311,7 @@ export async function deleteAccount(account: {
   const { id } = account;
   const prisma = getPrisma();
   await prisma.$transaction([
-    ...(account.role === "user" ? eraseFromActivityLog(prisma, account) : []),
+    ...(isPerson(account.role) ? eraseFromActivityLog(prisma, account) : []),
     prisma.session.deleteMany({ where: { userId: id } }),
     prisma.savedSchool.deleteMany({ where: { userId: id } }),
     prisma.appliedSchool.deleteMany({ where: { userId: id } }),

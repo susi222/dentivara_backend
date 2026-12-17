@@ -32,7 +32,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * A new random code. The end-to-end tests run the backend with NODE_ENV=test and a fixed
  * TEST_EMAIL_CODE, since they can't read the emails; that setting is ignored anywhere else.
  */
-function newCode(): string {
+export function newCode(): string {
   if (env.NODE_ENV === "test" && env.TEST_EMAIL_CODE)
     return env.TEST_EMAIL_CODE;
   return newResetCode();
@@ -76,7 +76,7 @@ export async function verificationSendAllowed(
   return sent < MAX_VERIFY_SENDS;
 }
 
-function sameText(a: string, b: string) {
+export function sameText(a: string, b: string) {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);

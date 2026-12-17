@@ -17,6 +17,14 @@ const db = vi.hoisted(() => ({
     findFirst: vi.fn(),
     deleteMany: vi.fn(),
   },
+  pendingSignup: {
+    deleteMany: vi.fn(),
+    create: vi.fn(),
+    findUnique: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    delete: vi.fn(),
+  },
   $transaction: vi.fn(),
   auditLog: {
     create: vi.fn(),
@@ -31,6 +39,8 @@ vi.mock("../src/email/send", () => ({ sendEmail }));
 
 import { createApp } from "../src/app";
 import { hashPassword, verifyPassword } from "../src/auth/password";
+import { hashResetCode } from "../src/auth/password-reset";
+import { SIGNUP_COOKIE } from "../src/auth/pending-signup";
 import { hashToken, SESSION_COOKIE } from "../src/auth/session";
 import { loginSchema, registerSchema } from "../src/auth/validation";
 import { TERMS_VERSION } from "../src/legal/terms";
@@ -84,6 +94,7 @@ beforeEach(() => {
   db.$transaction.mockImplementation((ops: unknown[]) => Promise.all(ops));
   db.emailVerificationCode.updateMany.mockResolvedValue({ count: 1 });
   db.emailVerificationCode.count.mockResolvedValue(0);
+  db.pendingSignup.findUnique.mockResolvedValue(null);
 });
 
 describe("validation", () => {
@@ -143,18 +154,19 @@ describe("password hashing", () => {
 });
 
 describe("POST /api/auth/register", () => {
-  it("creates the user with a hashed password and signs them in", async () => {
+  it("makes no account yet: keeps the sign-up as pending, with a hashed password", async () => {
     db.user.findUnique.mockResolvedValue(null);
-    db.user.create.mockResolvedValue({ ...userRow, emailVerifiedAt: null });
 
     const res = await request(app).post("/api/auth/register").send(validSignup);
 
-    expect(res.status).toBe(201);
-    // New accounts must confirm their email before using the rest of the app.
-    expect(res.body).toEqual({ user: { ...user, emailVerified: false } });
-    expect(res.body.user).not.toHaveProperty("passwordHash");
+    // The account is only made once the emailed code is entered.
+    expect(res.status).toBe(202);
+    expect(res.body).toEqual({ email: "priya@example.com" });
+    expect(db.user.create).not.toHaveBeenCalled();
+    expect(db.session.create).not.toHaveBeenCalled();
+    expect(sessionCookie(res)).toBeUndefined();
 
-    const { data } = db.user.create.mock.calls[0][0];
+    const { data } = db.pendingSignup.create.mock.calls[0][0];
     expect(data).toMatchObject({
       firstName: "Priya",
       lastName: "Sharma",
@@ -162,18 +174,60 @@ describe("POST /api/auth/register", () => {
       phone: "+91 98765 43210",
       phoneKey: "+919876543210",
     });
-    // When they agreed to the Terms and Privacy Policy is kept.
-    expect(data.termsAcceptedAt).toBeInstanceOf(Date);
+    // Which Terms and Privacy Policy they agreed to is kept.
     expect(data.termsVersion).toBe(TERMS_VERSION);
     expect(data.passwordHash).not.toBe(validSignup.password);
     expect(await verifyPassword(validSignup.password, data.passwordHash)).toBe(
       true,
     );
 
-    // The cookie carries a random token; only its hash is stored.
-    const cookie = sessionCookie(res)!;
+    // The browser gets a sign-up cookie with a random token; only its hash is stored.
+    const cookie = ([] as string[])
+      .concat(res.headers["set-cookie"] ?? [])
+      .find((c) => c.startsWith(`${SIGNUP_COOKIE}=`))!;
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/SameSite=Lax/i);
+    const token = cookie.split(";")[0].split("=")[1];
+    expect(data.tokenHash).toBe(hashToken(token));
+  });
+
+  it("makes the account, already verified, once the code is entered, and signs them in", async () => {
+    db.pendingSignup.findUnique.mockResolvedValue({
+      id: "p1",
+      email: "priya@example.com",
+      firstName: "Priya",
+      lastName: "Sharma",
+      phone: "+91 98765 43210",
+      phoneKey: "+919876543210",
+      passwordHash: "hash",
+      termsVersion: TERMS_VERSION,
+      codeHash: hashResetCode("p1", "482913"),
+      createdAt: new Date("2026-12-17T10:00:00Z"),
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    db.pendingSignup.updateMany.mockResolvedValue({ count: 1 });
+    db.user.create.mockResolvedValue(userRow);
+
+    const res = await request(app)
+      .post("/api/auth/verify-email")
+      .set("Cookie", `${SIGNUP_COOKIE}=tok`)
+      .send({ code: "482913" });
+
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({ user });
+    const { data } = db.user.create.mock.calls[0][0];
+    expect(data).toMatchObject({
+      email: "priya@example.com",
+      phoneKey: "+919876543210",
+      passwordHash: "hash",
+      termsVersion: TERMS_VERSION,
+      termsAcceptedAt: new Date("2026-12-17T10:00:00Z"),
+    });
+    expect(data.emailVerifiedAt).toBeInstanceOf(Date);
+    expect(db.pendingSignup.delete).toHaveBeenCalledWith({
+      where: { id: "p1" },
+    });
+    const cookie = sessionCookie(res)!;
     const token = cookie.split(";")[0].split("=")[1];
     expect(db.session.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -637,10 +691,24 @@ describe("admin sign-ins go in the activity log", () => {
 describe("applicants' account events go in the activity log", () => {
   const logged = () => db.auditLog.create.mock.calls.map(([arg]) => arg.data);
 
-  it("records a sign-up", async () => {
+  it("records a sign-up once the account is made (not before)", async () => {
     db.user.findUnique.mockResolvedValue(null);
-    db.user.create.mockResolvedValue(userRow);
     await request(app).post("/api/auth/register").send(validSignup);
+    expect(logged()).toEqual([]);
+
+    db.pendingSignup.findUnique.mockResolvedValue({
+      id: "p1",
+      email: "priya@example.com",
+      codeHash: hashResetCode("p1", "482913"),
+      createdAt: new Date(),
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    db.pendingSignup.updateMany.mockResolvedValue({ count: 1 });
+    db.user.create.mockResolvedValue(userRow);
+    await request(app)
+      .post("/api/auth/verify-email")
+      .set("Cookie", `${SIGNUP_COOKIE}=tok`)
+      .send({ code: "482913" });
     expect(logged()).toEqual([
       expect.objectContaining({
         action: "user_registered",

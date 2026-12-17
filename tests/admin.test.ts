@@ -677,30 +677,47 @@ describe("changing a role (super admins only)", () => {
     expect(changeRole).toHaveBeenCalledWith("u2", "admin");
     expect(vi.mocked(recordActivity).mock.calls.at(-1)?.[0]).toEqual(
       expect.objectContaining({
-        action: "admin_promoted",
+        action: "role_changed",
         target: { id: "u2", name: "Priya Sharma", email: "p@example.com" },
+        detail: "from User to Admin",
       }),
     );
   });
 
-  it("makes an admin a regular user again and logs it", async () => {
+  it("moves an account between every role and logs each change", async () => {
     signedInAs("super_admin", "boss");
-    vi.mocked(accountSummary).mockResolvedValue({
-      ...applicant,
-      role: "admin",
-    });
-    expect((await setRole("u2", { role: "user" })).status).toBe(204);
-    expect(changeRole).toHaveBeenCalledWith("u2", "user");
-    expect(vi.mocked(recordActivity).mock.calls.at(-1)?.[0].action).toBe(
-      "admin_demoted",
-    );
+    const steps: [Role, Role, string][] = [
+      ["user", "doctor_instructor", "from User to Doctor instructor"],
+      [
+        "doctor_instructor",
+        "general_instructor",
+        "from Doctor instructor to General instructor",
+      ],
+      ["general_instructor", "admin", "from General instructor to Admin"],
+      ["admin", "doctor_instructor", "from Admin to Doctor instructor"],
+      ["admin", "user", "from Admin to User"],
+      ["general_instructor", "user", "from General instructor to User"],
+    ];
+    for (const [from, to, detail] of steps) {
+      vi.mocked(accountSummary).mockResolvedValue({ ...applicant, role: from });
+      expect((await setRole("u2", { role: to })).status).toBe(204);
+      expect(changeRole).toHaveBeenLastCalledWith("u2", to);
+      expect(vi.mocked(recordActivity).mock.calls.at(-1)?.[0]).toEqual(
+        expect.objectContaining({ action: "role_changed", detail }),
+      );
+    }
   });
 
   it("explains why a change can't be made", async () => {
     signedInAs("super_admin", "boss");
     const cases: [Partial<typeof applicant>, string, string][] = [
-      [{}, "user", "already a regular user"],
-      [{ role: "admin" }, "admin", "already an admin"],
+      [{}, "user", "already has the User role"],
+      [{ role: "admin" }, "admin", "already has the Admin role"],
+      [
+        { role: "doctor_instructor" },
+        "doctor_instructor",
+        "already has the Doctor instructor role",
+      ],
       [{ suspendedAt: new Date() }, "admin", "Reactivate"],
       [{ deletionRequestedAt: new Date() }, "admin", "closed"],
       [{ emailVerifiedAt: null }, "admin", "confirmed their email"],

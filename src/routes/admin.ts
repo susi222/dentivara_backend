@@ -32,6 +32,7 @@ import {
   requireRole,
   signedInUserId,
 } from "../auth/require-auth.js";
+import { ASSIGNABLE_ROLES, isPerson, ROLE_NAMES } from "../auth/roles.js";
 import { createAdminSchema, newPassword } from "../auth/validation.js";
 import { DELETED_USER } from "../audit/privacy.js";
 
@@ -117,7 +118,7 @@ adminRouter.get("/users/:id/activity", async (req, res) => {
   const id = String(req.params.id);
   const role = await userRole(id);
   const allowed =
-    role === "user" ||
+    isPerson(role) ||
     (role !== null && res.locals.user?.role === "super_admin");
   if (!allowed) {
     res.status(404).json({ error: "User not found." });
@@ -413,14 +414,17 @@ adminRouter.post(
 
 const roleBody = z
   .object({
-    role: z.enum(["admin", "user"], { error: "Choose admin or user." }),
+    role: z.enum(ASSIGNABLE_ROLES, {
+      error: "Choose user, admin, doctor instructor or general instructor.",
+    }),
   })
   .strict();
 
 /**
- * POST /api/admin/accounts/:id/role { role: "admin" | "user" } - makes an applicant an admin,
- * or an admin a regular user again. Their data is kept and they are signed out, so the new
- * role applies from their next sign-in. 204 | 400 { errors } | 403 | 404 | 409 { error }
+ * POST /api/admin/accounts/:id/role { role: "user" | "admin" | "doctor_instructor" |
+ * "general_instructor" } - gives any account except a super admin's a new role. Their data is
+ * kept and they are signed out, so the new role (and its pages) applies from their next
+ * sign-in. 204 | 400 { errors } | 403 | 404 | 409 { error }
  */
 adminRouter.post(
   "/accounts/:id/role",
@@ -438,27 +442,21 @@ adminRouter.post(
     const { role } = parsed.data;
     const problem =
       account.role === role
-        ? role === "admin"
-          ? "This account is already an admin."
-          : "This account is already a regular user."
-        : role === "admin" && account.role !== "user"
-          ? "Only an applicant account can be made an admin."
-          : role === "user" && account.role !== "admin"
-            ? "Only an admin can be made a regular user."
-            : account.suspendedAt
-              ? "Reactivate this account first."
-              : account.deletionRequestedAt
-                ? "This account was closed by its owner, so it can't be made an admin."
-                : role === "admin" && !account.emailVerifiedAt
-                  ? "This person hasn't confirmed their email yet, so they can't be made an admin."
-                  : null;
+        ? `This account already has the ${ROLE_NAMES[role]} role.`
+        : account.suspendedAt
+          ? "Reactivate this account first."
+          : account.deletionRequestedAt
+            ? "This account was closed by its owner, so its role can't be changed."
+            : account.role === "user" && !account.emailVerifiedAt
+              ? "This person hasn't confirmed their email yet, so their role can't be changed."
+              : null;
     if (problem) {
       res.status(409).json({ error: problem });
       return;
     }
     await changeRole(account.id, role);
     await recordActivity({
-      action: role === "admin" ? "admin_promoted" : "admin_demoted",
+      action: "role_changed",
       req,
       actor: res.locals.user,
       target: {
@@ -466,6 +464,7 @@ adminRouter.post(
         name: `${account.firstName} ${account.lastName}`.trim(),
         email: account.email,
       },
+      detail: `from ${ROLE_NAMES[account.role]} to ${ROLE_NAMES[role]}`,
     });
     res.status(204).end();
   },
@@ -504,8 +503,8 @@ adminRouter.delete(
     const account = await accountFor(req, res);
     if (!account) return;
     await deleteAccount(account);
-    // An applicant's name and email are erased from the log, this entry included.
-    const erased = account.role === "user";
+    // An applicant's or instructor's name and email are erased from the log, this entry included.
+    const erased = isPerson(account.role);
     await logAccountAction(
       req,
       res,

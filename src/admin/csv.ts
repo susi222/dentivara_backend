@@ -1,3 +1,6 @@
+import { ROLE_NAMES } from "../auth/roles.js";
+import type { Role } from "../generated/prisma/client.js";
+
 /**
  * CSV for the admin downloads (users, activity). Values are quoted when needed, and cells that
  * start like a formula (=, +, -, @) get a leading apostrophe so a spreadsheet shows them as text
@@ -64,6 +67,7 @@ const yesNo = (value: boolean) => (value ? "Yes" : "No");
 const date = (value: Date | null) => (value ? value.toISOString() : "");
 
 type ExportUser = {
+  role: Role;
   createdAt: Date;
   lastLoginAt: Date | null;
   suspendedAt: Date | null;
@@ -108,6 +112,7 @@ export function usersCsv(users: ExportUser[]): string {
       "First name",
       "Last name",
       "Email",
+      "Role",
       "Phone",
       "State of residence",
       "Time zone",
@@ -142,6 +147,7 @@ export function usersCsv(users: ExportUser[]): string {
       p.firstName,
       p.lastName,
       p.email,
+      ROLE_NAMES[u.role],
       p.phone,
       p.state,
       p.timeZone ? TIME_ZONE[p.timeZone] : "",

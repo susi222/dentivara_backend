@@ -146,6 +146,35 @@ model EmailVerificationCode {
   @@index([userId])
 }
 
+/**
+ * A sign-up waiting for its email code (src/auth/pending-signup.ts). Not an account: it can't
+ * sign in and isn't listed anywhere. Entering the code turns it into a User and deletes this
+ * row; otherwise the daily clean-up deletes it after 24 hours. The browser holds a random token
+ * in a cookie; only its hash is stored, like sessions. Only hashes of the password and code.
+ */
+model PendingSignup {
+  id              String   @id @default(cuid())
+  tokenHash       String   @unique
+  email           String   @unique
+  firstName       String
+  lastName        String
+  phone           String
+  phoneKey        String   @unique
+  passwordHash    String
+  termsVersion    String
+  codeHash        String
+  codeExpiresAt   DateTime
+  // Codes entered for the current code so far (right or wrong).
+  attempts        Int      @default(0)
+  // Codes emailed since sendWindowStart (the sending limit).
+  sends           Int      @default(1)
+  sendWindowStart DateTime @default(now())
+  createdAt       DateTime @default(now())
+  expiresAt       DateTime
+
+  @@index([expiresAt])
+}
+
 // Login sessions. The browser cookie holds a random token; only its SHA-256 hash is stored,
 // so a leaked table cannot be used to sign in. Deleting a row logs that session out.
 /**

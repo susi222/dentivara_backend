@@ -86,8 +86,17 @@ describe("pages", () => {
 describe("database filters", () => {
   const now = day(30);
 
-  it("only ever lists applicants", () => {
-    expect(userWhere({}, now)).toEqual({ role: "user" });
+  it("lists applicants and instructors, never staff", () => {
+    expect(userWhere({}, now)).toEqual({
+      role: { in: ["user", "doctor_instructor", "general_instructor"] },
+    });
+    expect(userWhere({ role: "doctor_instructor" }, now)).toEqual({
+      role: "doctor_instructor",
+    });
+    expect(userListQuery.safeParse({ role: "admin" }).success).toBe(false);
+    expect(userListQuery.safeParse({ role: "super_admin" }).success).toBe(
+      false,
+    );
   });
 
   it("combines search, state, exams, applying and joined date", () => {
@@ -104,7 +113,7 @@ describe("database filters", () => {
         now,
       ),
     ).toEqual({
-      role: "user",
+      role: { in: ["user", "doctor_instructor", "general_instructor"] },
       OR: [
         { firstName: { contains: "priya", mode: "insensitive" } },
         { lastName: { contains: "priya", mode: "insensitive" } },
@@ -117,7 +126,7 @@ describe("database filters", () => {
       createdAt: { gte: day(23) },
     });
     expect(userWhere({ applying: "no" }, now)).toEqual({
-      role: "user",
+      role: { in: ["user", "doctor_instructor", "general_instructor"] },
       appliedSchools: { none: {} },
     });
   });

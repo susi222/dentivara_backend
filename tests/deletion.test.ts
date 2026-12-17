@@ -5,6 +5,7 @@ const db = vi.hoisted(() => ({
   session: { deleteMany: vi.fn() },
   passwordResetToken: { deleteMany: vi.fn() },
   emailVerificationCode: { deleteMany: vi.fn() },
+  pendingSignup: { deleteMany: vi.fn() },
   savedSchool: { deleteMany: vi.fn() },
   appliedSchool: { deleteMany: vi.fn() },
   interviewPrepProgress: { deleteMany: vi.fn() },
@@ -99,13 +100,18 @@ describe("daily clean-up", () => {
       ]);
     db.passwordResetToken.deleteMany.mockResolvedValue({ count: 3 });
     db.emailVerificationCode.deleteMany.mockResolvedValue({ count: 5 });
+    db.pendingSignup.deleteMany.mockResolvedValue({ count: 2 });
     expect(await runCleanup(now)).toEqual({
       activity: 4,
       sessions: 2,
       resetTokens: 3,
       verifyCodes: 5,
       accounts: 2,
-      unverified: 1,
+      // 1 old account never verified, and 2 pending sign-ups past their 24 hours.
+      unverified: 3,
+    });
+    expect(db.pendingSignup.deleteMany).toHaveBeenCalledWith({
+      where: { expiresAt: { lte: now } },
     });
     // Sign-ups never verified within 7 days are removed; staff and verified users are kept.
     expect(db.user.findMany).toHaveBeenLastCalledWith({

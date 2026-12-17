@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PEOPLE_ROLES } from "../auth/roles.js";
 import type { Prisma } from "../generated/prisma/client.js";
 
 /** Users per page of the admin list. */
@@ -41,6 +42,8 @@ export const userListQuery = z.object({
   applying: z.enum(["yes", "no"]).optional(),
   joined: z.enum(["7", "30", "90"]).optional(),
   status: z.enum(["active", "suspended", "closing"]).optional(),
+  // Only this role (applicants or one kind of instructor); default: all of them.
+  role: z.enum(PEOPLE_ROLES).optional(),
   sort: z.enum(USER_SORTS).optional(),
 });
 export type UserListOptions = z.infer<typeof userListQuery>;
@@ -54,8 +57,8 @@ export function userWhere(
 ): Prisma.UserWhereInput {
   const q = options.q?.trim();
   return {
-    // Applicants only: admin accounts are listed on the Admins page.
-    role: "user",
+    // Applicants and instructors: admin accounts are listed on the Admins page.
+    role: options.role ?? { in: [...PEOPLE_ROLES] },
     ...(q && {
       OR: [
         { firstName: { contains: q, mode: "insensitive" } },

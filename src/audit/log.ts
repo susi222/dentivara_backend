@@ -9,9 +9,11 @@ export const AUDIT_ACTIONS = [
   "user_viewed",
   "admin_added",
   "admin_removed",
-  // A super admin made an existing account an admin, or an admin a regular user again.
+  // Older entries: a super admin made an account an admin, or an admin a regular user again.
   "admin_promoted",
   "admin_demoted",
+  // A super admin gave an account a new role (detail: "from User to Admin").
+  "role_changed",
   "password_changed",
   "account_suspended",
   "account_reactivated",

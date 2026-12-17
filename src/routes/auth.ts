@@ -61,6 +61,16 @@ import {
   resetRequestAllowed,
 } from "../auth/password-reset.js";
 import { sendEmail } from "../email/send.js";
+import {
+  cancelSignup,
+  checkPendingCode,
+  clearSignupCookie,
+  completeSignup,
+  newPendingCode,
+  pendingSignupFor,
+  reissueSignupCookie,
+  startSignup,
+} from "../auth/pending-signup.js";
 
 const DUPLICATE_EMAIL = "An account with this email already exists.";
 const INVALID_LOGIN = "Invalid email or password.";
@@ -92,6 +102,27 @@ const VERIFY_TOO_MANY =
   "You've asked for several codes in a short time. Please wait 15 minutes, then try again.";
 const VERIFY_SEND_FAILED =
   "We couldn't send the email just now. Please try again in a minute.";
+const SIGNUP_EXPIRED =
+  "Your sign-up has expired or was replaced by a newer one. Please sign up again.";
+const SIGNUP_PENDING =
+  "You haven't confirmed your email yet. Enter the code we emailed you to finish signing up.";
+
+/** Emails a sign-up code to a pending sign-up; false if the email provider refused it. */
+async function sendSignupCode(
+  to: { email: string; firstName: string },
+  code: string,
+) {
+  try {
+    // Test addresses (example.com etc.) can't receive it: QA confirms those with the master code.
+    if (canReceiveEmail(to.email)) {
+      await sendEmail(verificationEmail(to.email, to.firstName, code));
+    }
+    return true;
+  } catch (error) {
+    console.error("Could not send a verification email", error);
+    return false;
+  }
+}
 
 /** Emails a new verification code; false if the email provider refused it. */
 async function sendVerificationCode(user: {
@@ -120,8 +151,9 @@ export const authRouter = Router();
 /**
  * POST /api/auth/register
  *   { firstName, lastName, email, phone, password, confirmPassword, acceptTerms }
- * 201 { user } and a session cookie; a 6-digit code is emailed, and the applicant must enter it
- * (POST /api/auth/verify-email) before the rest of the API accepts them.
+ * 202 { email }: no account yet. The sign-up is kept as pending (pending-signup.ts), a 6-digit
+ * code is emailed, and the browser gets a sign-up cookie; the account is made when the code is
+ * entered (POST /api/auth/verify-email).
  * | 400 { errors } | 409 { errors: { email?, phone? } } when an account already uses either.
  */
 authRouter.post("/register", async (req, res) => {
@@ -177,50 +209,41 @@ authRouter.post("/register", async (req, res) => {
     res.status(409).json({ errors: taken });
     return;
   }
+  // Accounts made before sign-up waited for the code, never confirmed: they give way.
   for (const account of replaceable) await eraseAccount(account);
 
-  let user: SessionUser;
-  try {
-    const created = await prisma.user.create({
-      data: {
-        firstName,
-        lastName,
-        email,
-        phone,
-        phoneKey: key,
-        passwordHash: await hashPassword(password),
-        termsAcceptedAt: new Date(),
-        termsVersion: TERMS_VERSION,
-        lastLoginAt: new Date(),
-      },
-      select: sessionUserSelect,
-    });
-    user = toSessionUser(created);
-  } catch (error) {
-    // Two sign-ups with the same email or phone at the same moment: the unique index rejects
-    // the second.
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2002"
-    ) {
-      res.status(409).json({
-        errors: (await duplicates()).errors ?? { email: [DUPLICATE_EMAIL] },
-      });
-      return;
-    }
-    throw error;
-  }
+  const code = await startSignup(res, {
+    email,
+    firstName,
+    lastName,
+    phone,
+    phoneKey: key,
+    passwordHash: await hashPassword(password),
+    termsVersion: TERMS_VERSION,
+  });
+  // Emailed in the background: Gmail can take several seconds, and the sign-up page shouldn't
+  // wait for it. If it fails, the verification page can send a new code. (On Vercel, waitUntil
+  // keeps the function running until the email is sent.)
+  waitUntil(sendSignupCode({ email, firstName }, code));
+  res.status(202).json({ email });
+});
 
-  // The code is made and emailed in the background: Gmail can take several seconds, and the
-  // sign-up page shouldn't wait for it. If it fails, the account is still made: the
-  // verification page can send a new code. (On Vercel, waitUntil keeps the function running
-  // until the email is sent.)
-  waitUntil(sendVerificationCode({ id: user.id, email, firstName }));
-  await Promise.all([
-    createSession(res, user.id),
-    recordActivity({ action: "user_registered", req, actor: user }),
-  ]);
-  res.status(201).json({ user });
+/**
+ * GET /api/auth/signup - the sign-up waiting for its code in this browser: 200 { email } | 404.
+ * DELETE /api/auth/signup - cancels it ("Wrong email? Sign up again"): 204.
+ */
+authRouter.get("/signup", async (req, res) => {
+  const pending = await pendingSignupFor(req);
+  if (!pending) {
+    clearSignupCookie(res);
+    res.status(404).json({ message: SIGNUP_EXPIRED, code: "signup_expired" });
+    return;
+  }
+  res.json({ email: pending.email });
+});
+authRouter.delete("/signup", async (req, res) => {
+  await cancelSignup(req, res);
+  res.status(204).end();
 });
 
 /** Remembers when the user last signed in (the admin "Signed in today" figure). */
@@ -305,6 +328,24 @@ authRouter.post("/login", async (req, res) => {
     return;
   }
   const { user } = result;
+  if (!user && !result.account && email.success) {
+    const pending = await getPrisma().pendingSignup.findUnique({
+      where: { email: email.data },
+    });
+    if (
+      pending &&
+      pending.expiresAt > new Date() &&
+      (await verifyPassword(
+        String(req.body?.password ?? ""),
+        pending.passwordHash,
+      ))
+    ) {
+      // Their sign-up isn't finished: this browser can enter the code (or ask for a new one).
+      await reissueSignupCookie(res, pending);
+      res.status(409).json({ message: SIGNUP_PENDING, code: "verify_email" });
+      return;
+    }
+  }
   if (!user) {
     // Logged with the email tried, as a staff or an applicant failure by the account's role.
     await recordActivity({
@@ -561,14 +602,19 @@ authRouter.post("/logout", async (req, res) => {
 });
 
 /**
- * POST /api/auth/verify-email { code } - the signed-in applicant enters the code emailed at
- * sign-up. 200 { user } (now verified; also when they already were) | 400 { errors } for a
- * malformed code | 400 { message, code: "invalid_code" } for a wrong, expired or used-up one
- * (each code allows 5 tries) | 401.
+ * POST /api/auth/verify-email { code } - the code emailed at sign-up.
+ * - A pending sign-up in this browser (sign-up cookie): the right code makes the account
+ *   (verified), signs them in and deletes the pending sign-up. 201 { user } and a session
+ *   cookie | 404 { message, code: "signup_expired" } when there is no pending sign-up (any
+ *   more) | 409 { errors } if an account took the email or phone number in the meantime.
+ * - A signed-in applicant whose account was made before sign-up waited for the code: marks it
+ *   verified. 200 { user } (also when it already was).
+ * Both: 400 { errors } for a malformed code | 400 { message, code: "invalid_code" } for a wrong,
+ * expired or used-up one (each code allows 5 tries).
  */
-authRouter.post("/verify-email", requireSignedIn, async (req, res) => {
-  const user = res.locals.user!;
-  if (user.emailVerified) {
+authRouter.post("/verify-email", async (req, res) => {
+  const user = await getSessionUser(sessionToken(req));
+  if (user?.emailVerified) {
     res.json({ user });
     return;
   }
@@ -577,58 +623,127 @@ authRouter.post("/verify-email", requireSignedIn, async (req, res) => {
     res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
     return;
   }
-  const match = await checkVerificationCode(user.id, parsed.data.code);
+
+  if (user) {
+    const match = await checkVerificationCode(user.id, parsed.data.code);
+    if (!match) {
+      res
+        .status(400)
+        .json({ message: VERIFY_CODE_INVALID, code: "invalid_code" });
+      return;
+    }
+    await markEmailVerified(user.id);
+    const verified = { ...user, emailVerified: true };
+    await recordActivity({
+      action: "email_verified",
+      req,
+      actor: verified,
+      detail: match === "master" ? "with the QA master code" : null,
+    });
+    res.json({ user: verified });
+    return;
+  }
+
+  const pending = await pendingSignupFor(req);
+  if (!pending) {
+    clearSignupCookie(res);
+    res.status(404).json({ message: SIGNUP_EXPIRED, code: "signup_expired" });
+    return;
+  }
+  const match = await checkPendingCode(pending, parsed.data.code);
   if (!match) {
     res
       .status(400)
       .json({ message: VERIFY_CODE_INVALID, code: "invalid_code" });
     return;
   }
-  await markEmailVerified(user.id);
-  const verified = { ...user, emailVerified: true };
-  await recordActivity({
-    action: "email_verified",
-    req,
-    actor: verified,
-    detail: match === "master" ? "with the QA master code" : null,
-  });
-  res.json({ user: verified });
+  let created: SessionUser;
+  try {
+    created = await completeSignup(pending);
+  } catch (error) {
+    // Someone else confirmed an account with this email or phone number in the meantime.
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      await cancelSignup(req, res);
+      res.status(409).json({
+        errors: { email: [DUPLICATE_EMAIL] },
+        message: "An account with this email or phone number already exists.",
+      });
+      return;
+    }
+    throw error;
+  }
+  clearSignupCookie(res);
+  await Promise.all([
+    createSession(res, created.id),
+    recordActivity({
+      action: "user_registered",
+      req,
+      actor: created,
+      detail:
+        match === "master" ? "email confirmed with the QA master code" : null,
+    }),
+  ]);
+  res.status(201).json({ user: created });
 });
 
 /**
- * POST /api/auth/resend-verification - emails the signed-in applicant a new code (the earlier
- * ones stop working). 200 { message } | 429 { message } past 4 codes in 15 minutes
- * | 502 { message } if the email couldn't be sent | 401.
+ * POST /api/auth/resend-verification - emails a new code (the earlier one stops working), to
+ * this browser's pending sign-up or to the signed-in applicant not verified yet.
+ * 200 { message } | 429 { message } past 4 codes in 15 minutes | 502 { message } if the email
+ * couldn't be sent | 404 { message, code: "signup_expired" } when there is neither.
  */
-authRouter.post("/resend-verification", requireSignedIn, async (req, res) => {
-  const user = res.locals.user!;
-  if (user.emailVerified) {
+authRouter.post("/resend-verification", async (req, res) => {
+  const user = await getSessionUser(sessionToken(req));
+  if (user?.emailVerified) {
     res.json({ message: "Your email is already verified." });
     return;
   }
-  if (!(await verificationSendAllowed(user.id))) {
+  if (user) {
+    if (!(await verificationSendAllowed(user.id))) {
+      res.status(429).json({ message: VERIFY_TOO_MANY });
+      return;
+    }
+    const row = await getPrisma().user.findUnique({
+      where: { id: user.id },
+      select: { firstName: true },
+    });
+    const sent = await sendVerificationCode({
+      id: user.id,
+      email: user.email,
+      firstName: row?.firstName ?? "",
+    });
+    if (!sent) {
+      res.status(502).json({ message: VERIFY_SEND_FAILED });
+      return;
+    }
+    await recordActivity({
+      action: "verification_code_resent",
+      req,
+      actor: user,
+    });
+    res.json({ message: `We've sent a new code to ${user.email}.` });
+    return;
+  }
+
+  const pending = await pendingSignupFor(req);
+  if (!pending) {
+    clearSignupCookie(res);
+    res.status(404).json({ message: SIGNUP_EXPIRED, code: "signup_expired" });
+    return;
+  }
+  const code = await newPendingCode(pending);
+  if (!code) {
     res.status(429).json({ message: VERIFY_TOO_MANY });
     return;
   }
-  const row = await getPrisma().user.findUnique({
-    where: { id: user.id },
-    select: { firstName: true },
-  });
-  const sent = await sendVerificationCode({
-    id: user.id,
-    email: user.email,
-    firstName: row?.firstName ?? "",
-  });
-  if (!sent) {
+  if (!(await sendSignupCode(pending, code))) {
     res.status(502).json({ message: VERIFY_SEND_FAILED });
     return;
   }
-  await recordActivity({
-    action: "verification_code_resent",
-    req,
-    actor: user,
-  });
-  res.json({ message: `We've sent a new code to ${user.email}.` });
+  res.json({ message: `We've sent a new code to ${pending.email}.` });
 });
 
 /**
