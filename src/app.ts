@@ -23,6 +23,18 @@ export function createApp() {
   const app = express();
   app.disable("x-powered-by");
 
+  // The API only answers with JSON: it may not be framed, sniffed as another type, or run
+  // anything. (Pages get their own headers from the frontend.)
+  app.use((_req, res, next) => {
+    res.set({
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+    });
+    next();
+  });
+
   // Only JSON bodies are accepted; with the SameSite=Lax session cookie this also blocks
   // cross-site form posts.
   app.use(express.json({ limit: "10kb" }));
@@ -34,7 +46,10 @@ export function createApp() {
   // Vercel Cron calls this daily (see vercel.json) with "Authorization: Bearer $CRON_SECRET".
   // On a long-running server, server.ts runs the same clean-up on a timer instead.
   app.get("/api/cron/cleanup", async (req, res, next) => {
-    if (!env.CRON_SECRET || req.get("authorization") !== `Bearer ${env.CRON_SECRET}`) {
+    if (
+      !env.CRON_SECRET ||
+      req.get("authorization") !== `Bearer ${env.CRON_SECRET}`
+    ) {
       res.status(401).json({ error: "Unauthorized." });
       return;
     }

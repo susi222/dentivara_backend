@@ -177,6 +177,19 @@ describe("other routes", () => {
     expect(res.body).toEqual({ status: "ok" });
   });
 
+  it("sends security headers with every answer", async () => {
+    for (const path of ["/api/health", "/api/nope"]) {
+      const res = await request(app).get(path);
+      expect(res.headers["content-security-policy"]).toBe(
+        "default-src 'none'; frame-ancestors 'none'",
+      );
+      expect(res.headers["x-content-type-options"]).toBe("nosniff");
+      expect(res.headers["x-frame-options"]).toBe("DENY");
+      expect(res.headers["referrer-policy"]).toBe("no-referrer");
+      expect(res.headers["x-powered-by"]).toBeUndefined();
+    }
+  });
+
   it("returns JSON 404 for unknown endpoints", async () => {
     const res = await request(app).get("/api/nope");
     expect(res.status).toBe(404);
