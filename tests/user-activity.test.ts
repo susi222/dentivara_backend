@@ -123,7 +123,7 @@ describe("applicant actions in the activity log", () => {
     await request(app)
       .patch("/api/profile")
       .set("Cookie", cookie)
-      .send({ phone: "+1 555 123 4567", toeflIbtScore: 105 });
+      .send({ phone: "+1 202 555 0123", toeflIbtScore: 105 });
     await vi.waitFor(() => expect(written()).toHaveLength(2));
     expect(written()).toEqual([
       [

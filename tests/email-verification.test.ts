@@ -148,21 +148,59 @@ describe("phone number at sign-up", () => {
     );
   });
 
-  it.each(["98765 43210", "call me", "+1 23", "+12345678901234567"])(
+  it.each(["98765 43210", "call me", "+", "+()"])(
     "needs a full number with its country code: refuses %j",
     (phone) => {
       expect(phoneNumber.safeParse(phone).error?.issues[0].message).toBe(
-        "Enter your phone number with its country code, e.g. +1 555 123 4567 or +91 98765 43210.",
+        "Enter your phone number with its country code, e.g. +91 98765 43210.",
       );
     },
   );
 
-  it.each(["+1 555 123 4567", "+91 98765 43210", "+44 (20) 7946-0958"])(
-    "accepts %j",
-    (phone) => {
-      expect(phoneNumber.safeParse(phone).success).toBe(true);
-    },
-  );
+  // The website's rules, by country (frontend tests/unit/phone.test.ts has the same cases).
+  it.each([
+    ["+91 98765", "India mobile numbers have 10 digits, e.g. 81234 56789."],
+    [
+      "+91 98765 43210 1",
+      "India mobile numbers have 10 digits, e.g. 81234 56789.",
+    ],
+    [
+      "+91 12345 67890",
+      "Enter a mobile number. That one looks like a landline or service number.",
+    ],
+    [
+      "+1 23",
+      "United States mobile numbers have 10 digits, e.g. 201 555 0123.",
+    ],
+    [
+      "+12345678901234567",
+      "United States mobile numbers have 10 digits, e.g. 201 555 0123.",
+    ],
+    [
+      "+1 1800 555 0123", // toll-free
+      "Enter a mobile number. That one looks like a landline or service number.",
+    ],
+    [
+      "+1 016 555 0123",
+      "That isn't a valid United States mobile number. Check the number (e.g. 201 555 0123).",
+    ],
+    [
+      "+971 50 123 45",
+      "United Arab Emirates mobile numbers have 9 digits, e.g. 50 123 4567.",
+    ],
+  ])("checks the number for its country: refuses %j", (phone, message) => {
+    expect(phoneNumber.safeParse(phone).error?.issues[0].message).toBe(message);
+  });
+
+  it.each([
+    ["+91 98765 43210", "+91 98765 43210"],
+    ["+919876543210", "+91 98765 43210"],
+    ["+1 (202) 555-0123", "+1 202 555 0123"],
+    ["+44 7400 123456", "+44 7400 123456"],
+    ["+971 50 123 4567", "+971 50 123 4567"],
+  ])("accepts %j, stored as %j", (phone, stored) => {
+    expect(phoneNumber.safeParse(phone).data).toBe(stored);
+  });
 
   it("treats the same number written differently as one number", () => {
     expect(phoneKey("+91 98765 43210")).toBe("+919876543210");
