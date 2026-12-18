@@ -1,6 +1,6 @@
 import { listApplications } from "../applications/queries.js";
 import { getPrisma } from "../db.js";
-import type { Prisma, Role } from "../generated/prisma/client.js";
+import { Prisma, type Role } from "../generated/prisma/client.js";
 import { termsUpToDate } from "../legal/terms.js";
 import { profileSelect } from "../profile/select.js";
 import { preparationReadiness } from "../readiness/calculate.js";
@@ -141,26 +141,37 @@ export async function createAdmin(data: {
     select: { id: true },
   });
   if (existing) return null;
-  return prisma.user.create({
-    data: {
-      firstName: data.firstName,
-      lastName: data.lastName,
-      email: data.email,
-      passwordHash: await hashPassword(data.password),
-      role: "admin",
-    },
-    select: {
-      id: true,
-      firstName: true,
-      lastName: true,
-      email: true,
-      role: true,
-      createdAt: true,
-      lastLoginAt: true,
-      suspendedAt: true,
-      signInLockedAt: true,
-    },
-  });
+  try {
+    return await prisma.user.create({
+      data: {
+        firstName: data.firstName,
+        lastName: data.lastName,
+        email: data.email,
+        passwordHash: await hashPassword(data.password),
+        role: "admin",
+      },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        role: true,
+        createdAt: true,
+        lastLoginAt: true,
+        suspendedAt: true,
+        signInLockedAt: true,
+      },
+    });
+  } catch (error) {
+    // Two super admins adding the same email at the same moment: the unique index stops one.
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 /** The role of an account, or null if there is no such account. */
