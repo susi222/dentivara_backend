@@ -49,6 +49,7 @@ const FIELDS = [
   "officialProgramPage",
   "howChecked",
   "lastChecked",
+  "classStart",
   "abbreviations",
 ] as const satisfies readonly (keyof SchoolRecord)[];
 

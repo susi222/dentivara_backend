@@ -61,31 +61,25 @@ adminRouter.get("/stats", async (_req, res) => {
 
 /**
  * GET /api/admin/users/export?<the Users filters> - every matching applicant as a CSV file.
- * Super admins only (it is everyone's personal data at once); logged in Activity.
+ * Admins and super admins; every download is logged in Activity (who, when, which filters).
  */
-adminRouter.get(
-  "/users/export",
-  requireRole("super_admin"),
-  async (req, res) => {
-    const parsed = userListQuery.safeParse(req.query);
-    if (!parsed.success) {
-      res
-        .status(400)
-        .json({ errors: z.flattenError(parsed.error).fieldErrors });
-      return;
-    }
-    const users = await exportUsers(parsed.data);
-    await recordActivity({
-      action: "users_exported",
-      req,
-      actor: res.locals.user,
-      target: {
-        name: `${users.length} ${users.length === 1 ? "user" : "users"}`,
-      },
-    });
-    sendCsv(res, csvFilename("dentivara-users"), usersCsv(users));
-  },
-);
+adminRouter.get("/users/export", async (req, res) => {
+  const parsed = userListQuery.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
+    return;
+  }
+  const users = await exportUsers(parsed.data);
+  await recordActivity({
+    action: "users_exported",
+    req,
+    actor: res.locals.user,
+    target: {
+      name: `${users.length} ${users.length === 1 ? "user" : "users"}`,
+    },
+  });
+  sendCsv(res, csvFilename("dentivara-users"), usersCsv(users));
+});
 
 /** GET /api/admin/users/:id - one applicant's profile and applications | 404. */
 adminRouter.get("/users/:id", async (req, res) => {

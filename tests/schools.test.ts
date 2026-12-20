@@ -41,6 +41,7 @@ const summary = {
   programName: "Professional Program for International Dentists (PPID)",
   acceptsInternational: "Yes",
   deadlineDate: "2026-06-30",
+  classStart: "",
   abbreviations: "UCLA",
 };
 

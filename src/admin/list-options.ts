@@ -50,21 +50,29 @@ export type UserListOptions = z.infer<typeof userListQuery>;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** A search word found in the first name, last name or email (any case). */
+function matchWord(word: string): Prisma.UserWhereInput[] {
+  return [
+    { firstName: { contains: word, mode: "insensitive" } },
+    { lastName: { contains: word, mode: "insensitive" } },
+    { email: { contains: word, mode: "insensitive" } },
+  ];
+}
+
 /** The filters the database can apply (everything except readiness, which is worked out). */
 export function userWhere(
   options: UserListOptions,
   now = new Date(),
 ): Prisma.UserWhereInput {
-  const q = options.q?.trim();
+  const words = options.q?.trim().split(/\s+/).filter(Boolean) ?? [];
   return {
     // Applicants and instructors: admin accounts are listed on the Admins page.
     role: options.role ?? { in: [...PEOPLE_ROLES] },
-    ...(q && {
-      OR: [
-        { firstName: { contains: q, mode: "insensitive" } },
-        { lastName: { contains: q, mode: "insensitive" } },
-        { email: { contains: q, mode: "insensitive" } },
-      ],
+    // Each word must match the first name, last name or email, so a full name
+    // ("Priya Shah") finds the person too.
+    ...(words.length === 1 && { OR: matchWord(words[0]) }),
+    ...(words.length > 1 && {
+      AND: words.map((word) => ({ OR: matchWord(word) })),
     }),
     ...(options.state && { state: options.state }),
     ...(options.inbde && { inbdeStatus: options.inbde }),

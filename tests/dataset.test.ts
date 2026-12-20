@@ -92,6 +92,7 @@ describe("parseSchoolsCsv", () => {
       "https://dental.example.edu/idp ; https://dental.example.edu/idp/faq",
       "Official program page read Nov 20, 2026",
       "2026-11-20",
+      "the following January",
     ];
     const idpRow = (values: string[]) =>
       `${validRow},${values.map((v) => `"${v}"`).join(",")}`;
@@ -105,6 +106,7 @@ describe("parseSchoolsCsv", () => {
         acceptsInternational: "Yes",
         deadlineDate: "--07-31",
         lastChecked: "2026-11-20",
+        classStart: "the following January",
       });
       expect(programPageUrls(school.officialProgramPage)).toEqual([
         "https://dental.example.edu/idp",

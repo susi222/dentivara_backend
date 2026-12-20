@@ -131,6 +131,23 @@ describe("database filters", () => {
     });
   });
 
+  it("finds a person by full name: every word must match a name or the email", () => {
+    const word = (w: string) => ({
+      OR: [
+        { firstName: { contains: w, mode: "insensitive" } },
+        { lastName: { contains: w, mode: "insensitive" } },
+        { email: { contains: w, mode: "insensitive" } },
+      ],
+    });
+    expect(userWhere({ q: "  Test   User 031 " }, now)).toEqual({
+      role: { in: ["user", "doctor_instructor", "general_instructor"] },
+      AND: [word("Test"), word("User"), word("031")],
+    });
+    expect(userWhere({ q: "   " }, now)).toEqual({
+      role: { in: ["user", "doctor_instructor", "general_instructor"] },
+    });
+  });
+
   it("accepts only known filter values", () => {
     expect(
       userListQuery.safeParse({ readiness: "50-74", sort: "name" }).success,

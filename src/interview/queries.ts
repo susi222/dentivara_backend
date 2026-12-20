@@ -1,6 +1,8 @@
 import { getPrisma } from "../db.js";
 import {
+  BENCH_COURSE_IDS,
   interviewReadiness,
+  type BenchCourseStatus,
   type InterviewReadiness,
   type PrepItemId,
 } from "./types.js";
@@ -37,5 +39,36 @@ export async function setQuestionTypeReady(
       where: { userId, questionType },
     });
   }
+  return getInterviewReadiness(userId);
+}
+
+/**
+ * Sets the bench test prep course to not done, in progress or done: removes its other row and
+ * adds the one for the new status, in one transaction. Returns the new readiness.
+ */
+export async function setBenchCourse(
+  userId: string,
+  status: BenchCourseStatus,
+): Promise<InterviewReadiness> {
+  const prisma = getPrisma();
+  const keep = status === "not_done" ? null : BENCH_COURSE_IDS[status];
+  await prisma.$transaction([
+    prisma.interviewPrepProgress.deleteMany({
+      where: {
+        userId,
+        questionType: {
+          in: Object.values(BENCH_COURSE_IDS).filter((id) => id !== keep),
+        },
+      },
+    }),
+    ...(keep
+      ? [
+          prisma.interviewPrepProgress.createMany({
+            data: [{ userId, questionType: keep }],
+            skipDuplicates: true,
+          }),
+        ]
+      : []),
+  ]);
   return getInterviewReadiness(userId);
 }

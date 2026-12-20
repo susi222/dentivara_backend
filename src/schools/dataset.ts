@@ -36,6 +36,7 @@ export const IDP_COLUMNS = [
   "Official Program Page",
   "How Checked",
   "Last Checked",
+  "Class Starts",
 ] as const;
 
 const text = z.string().trim().min(1);
@@ -94,6 +95,9 @@ const idpSchema = z.object({
   "Official Program Page": text,
   "How Checked": text,
   "Last Checked": z.iso.date(),
+  // Which class the Deadline Date is for, as the school states it: "July 2027", "spring 2028";
+  // for a yearly date, relative to it: "the following May". Empty when the school doesn't say.
+  "Class Starts": z.string().trim().max(60),
 });
 
 export type SchoolRecord = {
@@ -123,6 +127,8 @@ export type SchoolRecord = {
   officialProgramPage: string;
   howChecked: string;
   lastChecked: string;
+  /** Which class the deadline is for: "July 2027", "the following May" or "". */
+  classStart: string;
   /** From SCHOOL_ABBREVIATIONS, not the CSV: "; "-separated, the first is the badge. */
   abbreviations: string;
 };
@@ -216,6 +222,7 @@ export function parseSchoolsCsv(csv: string): SchoolRecord[] {
       officialProgramPage: idp("Official Program Page"),
       howChecked: idp("How Checked"),
       lastChecked: idp("Last Checked"),
+      classStart: idp("Class Starts"),
       abbreviations: abbreviationsFor(slug),
     };
   });

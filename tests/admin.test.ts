@@ -565,14 +565,23 @@ describe("account actions (super admins only)", () => {
   });
 });
 
-describe("CSV downloads (super admins only)", () => {
-  it("downloads the filtered users as CSV and logs it", async () => {
+describe("CSV downloads", () => {
+  it("lets an admin download the users list too, and logs it", async () => {
     vi.mocked(exportUsers).mockResolvedValue([]);
     signedInAs("admin");
-    expect(
-      (await request(app).get("/api/admin/users/export").set("Cookie", cookie))
-        .status,
-    ).toBe(403);
+    const res = await request(app)
+      .get("/api/admin/users/export")
+      .set("Cookie", cookie);
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toContain("text/csv");
+    expect(vi.mocked(recordActivity).mock.calls[0][0]).toMatchObject({
+      action: "users_exported",
+    });
+    vi.mocked(recordActivity).mockClear();
+  });
+
+  it("downloads the filtered users as CSV and logs it", async () => {
+    vi.mocked(exportUsers).mockResolvedValue([]);
 
     signedInAs("super_admin", "boss");
     const res = await request(app)

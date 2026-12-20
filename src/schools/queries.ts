@@ -15,6 +15,7 @@ export const summarySelect = {
   programName: true,
   acceptsInternational: true,
   deadlineDate: true,
+  classStart: true,
   abbreviations: true,
 } as const;
 

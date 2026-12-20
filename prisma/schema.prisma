@@ -246,6 +246,9 @@ model DentalSchool {
   acceptsInternational        String          @default("")
   // "2027-01-29", "--07-31" (yearly date stated without a year) or "" (no single date).
   deadlineDate                String          @default("")
+  // Which class that deadline is for: "July 2027", "spring 2028", or for a yearly date
+  // "the following May"; "" when the school doesn't say.
+  classStart                  String          @default("")
   // Every official page the values came from (" ; "-separated); watched by `npm run pipeline:check`.
   officialProgramPage         String          @default("")
   howChecked                  String          @default("")
