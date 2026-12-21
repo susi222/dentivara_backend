@@ -11,6 +11,7 @@ import { adminRouter } from "./routes/admin.js";
 import { applicationsRouter, readinessRouter } from "./routes/applications.js";
 import { authRouter } from "./routes/auth.js";
 import { interviewRouter } from "./routes/interview.js";
+import { planRouter } from "./routes/plan.js";
 import { profileRouter } from "./routes/profile.js";
 import { savedRouter } from "./routes/saved.js";
 import { schoolsRouter } from "./routes/schools.js";
@@ -68,6 +69,7 @@ export function createApp() {
   app.use("/api/interview-prep", interviewRouter);
   app.use("/api/admin", adminRouter);
   app.use("/api/account", accountRouter);
+  app.use("/api/plan", planRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found." });

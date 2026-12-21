@@ -55,6 +55,7 @@ const slug = "ucla";
 const me = {
   termsUpToDate: true,
   emailVerified: true,
+  plan: "premium" as const,
   id: "u1",
   name: "Priya Sharma",
   email: "p@example.com",

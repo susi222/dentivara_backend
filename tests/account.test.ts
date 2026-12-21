@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   appliedSchool: { findMany: vi.fn(), deleteMany: vi.fn() },
   interviewPrepProgress: { findMany: vi.fn(), deleteMany: vi.fn() },
   auditLog: { findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
+  purchase: { findMany: vi.fn() },
   $transaction: vi.fn(),
 }));
 vi.mock("../src/db", () => ({ getPrisma: () => db }));
@@ -70,6 +71,16 @@ describe("GET /api/account/export", () => {
     db.interviewPrepProgress.findMany.mockResolvedValue([
       { questionType: "behavioural", createdAt: new Date() },
     ]);
+    db.purchase.findMany.mockResolvedValue([
+      {
+        item: "pro",
+        priceCents: 149900,
+        startsAt: new Date("2026-12-21T10:00:00Z"),
+        expiresAt: new Date("2027-12-21T10:00:00Z"),
+        endedAt: null,
+        createdAt: new Date("2026-12-21T10:00:00Z"),
+      },
+    ]);
     db.session.findMany.mockResolvedValue([
       { createdAt: new Date(), expiresAt: new Date() },
     ]);
@@ -108,6 +119,9 @@ describe("GET /api/account/export", () => {
     expect(data.savedSchools).toEqual([
       expect.objectContaining({ school: "Tufts" }),
     ]);
+    expect(data.purchases).toEqual([
+      expect.objectContaining({ item: "Pro", price: "$1499.00" }),
+    ]);
     expect(data.applications).toEqual([
       { school: "Tufts", submitted: true, decision: null },
     ]);
@@ -140,6 +154,7 @@ describe("GET /api/account/export", () => {
       db.interviewPrepProgress,
       db.session,
       db.auditLog,
+      db.purchase,
     ]) {
       table.findMany.mockImplementation(async () => {
         most = Math.max(most, ++running);

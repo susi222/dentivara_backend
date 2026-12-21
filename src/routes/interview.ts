@@ -10,6 +10,14 @@ import {
   setQuestionTypeReady,
 } from "../interview/queries.js";
 import { BENCH_COURSE_STATUSES, isPrepItem } from "../interview/types.js";
+import {
+  FREE_PREP_ITEMS,
+  onFreePlan,
+  upgradeRequired,
+} from "../plans/access.js";
+
+const PAID_PREP =
+  "This part of Interview Prep is in the paid plans. Upgrade to use all of it.";
 
 export const interviewRouter = Router();
 
@@ -43,6 +51,10 @@ interviewRouter.put("/bench-course", async (req, res) => {
     res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
     return;
   }
+  if (onFreePlan(res.locals.user!)) {
+    upgradeRequired(res, PAID_PREP);
+    return;
+  }
   const readiness = await setBenchCourse(
     signedInUserId(res),
     parsed.data.status,
@@ -71,6 +83,10 @@ interviewRouter.put("/:type", async (req, res) => {
   const parsed = readyBody.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
+    return;
+  }
+  if (onFreePlan(res.locals.user!) && !FREE_PREP_ITEMS.includes(type)) {
+    upgradeRequired(res, PAID_PREP);
     return;
   }
   const readiness = await setQuestionTypeReady(

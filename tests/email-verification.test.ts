@@ -341,7 +341,12 @@ describe("until the email is verified", () => {
   });
 
   it("a verified account uses the API as before", async () => {
-    signedInAs({ emailVerifiedAt: new Date() });
+    // A paid plan, so the saved list needs no Free-plan lookups.
+    signedInAs({
+      emailVerifiedAt: new Date(),
+      plan: "premium",
+      planExpiresAt: new Date(Date.now() + 86_400_000),
+    } as Partial<typeof row>);
     const res = await request(app).get("/api/saved").set("Cookie", cookie);
     expect(res.status).toBe(200);
   });

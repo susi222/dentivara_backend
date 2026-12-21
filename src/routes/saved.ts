@@ -4,7 +4,15 @@ import { schoolName } from "../audit/details.js";
 import { recordActivity } from "../audit/log.js";
 import { requireAuth } from "../auth/require-auth.js";
 import {
+  FREE_LIMITS,
+  freeCanAdd,
+  freeSchoolSlugs,
+  maskSchool,
+  onFreePlan,
+} from "../plans/access.js";
+import {
   listSavedSchools,
+  savedCount,
   saveSchool,
   unsaveSchool,
 } from "../saved/queries.js";
@@ -41,12 +49,32 @@ function logSaved(
 /** GET /api/saved - the user's saved schools (card fields), most recently saved first. */
 savedRouter.get("/", async (_req, res) => {
   const schools = await listSavedSchools(userId(res));
+  // Free: schools saved before (or on a paid plan) keep only their name and place.
+  if (onFreePlan(res.locals.user!)) {
+    const open = await freeSchoolSlugs();
+    const shown = schools.map((s) => maskSchool(s, open));
+    res.json({ count: shown.length, schools: shown });
+    return;
+  }
   res.json({ count: schools.length, schools });
 });
 
-/** PUT /api/saved/:slug - saves a school. Repeating it is harmless. */
+/**
+ * PUT /api/saved/:slug - saves a school. Repeating it is harmless. 204 | 404 | 402 on the Free
+ * plan for a school outside its 5, or past its 2 saved schools.
+ */
 savedRouter.put("/:slug", async (req, res) => {
   const { slug } = req.params;
+  if (SLUG.test(slug) && onFreePlan(res.locals.user!)) {
+    const { count, saved } = await savedCount(userId(res), slug);
+    const ok = await freeCanAdd(res, slug, {
+      count,
+      has: saved,
+      limit: FREE_LIMITS.saved,
+      what: "save",
+    });
+    if (!ok) return;
+  }
   if (!SLUG.test(slug) || !(await saveSchool(userId(res), slug))) {
     res.status(404).json(NOT_FOUND);
     return;

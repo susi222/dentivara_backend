@@ -33,6 +33,13 @@ import {
   signedInUserId,
 } from "../auth/require-auth.js";
 import { ASSIGNABLE_ROLES, isPerson, ROLE_NAMES } from "../auth/roles.js";
+import { CATALOG_ITEMS, catalogItem } from "../plans/catalog.js";
+import {
+  addPurchase,
+  endPurchase,
+  getPlanSummary,
+  setPlanEnd,
+} from "../plans/queries.js";
 import { createAdminSchema, newPassword } from "../auth/validation.js";
 import { DELETED_USER } from "../audit/privacy.js";
 
@@ -99,7 +106,7 @@ adminRouter.get("/users/:id", async (req, res) => {
       email: profile.email,
     },
   });
-  res.json(result);
+  res.json({ ...result, plan: await getPlanSummary(result.user.id) });
 });
 
 /**
@@ -461,6 +468,169 @@ adminRouter.post(
       detail: `from ${ROLE_NAMES[account.role]} to ${ROLE_NAMES[role]}`,
     });
     res.status(204).end();
+  },
+);
+
+// ---- Plans: a super admin gives an applicant a plan or a single service (an offline payment,
+// or for testing) or ends a plan early. Online payments come later.
+
+const purchaseBody = z
+  .object({
+    item: z.enum(CATALOG_ITEMS, { error: "Choose a plan or service." }),
+  })
+  .strict();
+
+/** The applicant a plan change is for, or a 403/404/409 response (then null). */
+async function planAccountFor(req: Request, res: Response) {
+  const account = await accountFor(req, res);
+  if (!account) return null;
+  const problem =
+    account.role !== "user"
+      ? "Plans are for applicants only."
+      : account.suspendedAt
+        ? "Reactivate this account first."
+        : account.deletionRequestedAt
+          ? "This account was closed by its owner."
+          : null;
+  if (problem) {
+    res.status(409).json({ error: problem });
+    return null;
+  }
+  return account;
+}
+
+function planTarget(account: {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+}) {
+  return {
+    id: account.id,
+    name: `${account.firstName} ${account.lastName}`.trim(),
+    email: account.email,
+  };
+}
+
+/**
+ * POST /api/admin/accounts/:id/purchases { item } - gives an applicant a plan (starting today,
+ * for its length) or a single service. 200 { plan summary } | 400 | 403 | 404 | 409
+ */
+adminRouter.post(
+  "/accounts/:id/purchases",
+  requireRole("super_admin"),
+  async (req, res) => {
+    const parsed = purchaseBody.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res
+        .status(400)
+        .json({ errors: z.flattenError(parsed.error).fieldErrors });
+      return;
+    }
+    const account = await planAccountFor(req, res);
+    if (!account) return;
+    await addPurchase(account.id, parsed.data.item);
+    await recordActivity({
+      action: "plan_granted",
+      req,
+      actor: res.locals.user,
+      target: planTarget(account),
+      detail: catalogItem(parsed.data.item)?.name,
+    });
+    res.json(await getPlanSummary(account.id));
+  },
+);
+
+/**
+ * POST /api/admin/accounts/:id/purchases/:purchaseId/end - ends a running plan today.
+ * 200 { plan summary } | 403 | 404 (no such running plan) | 409
+ */
+adminRouter.post(
+  "/accounts/:id/purchases/:purchaseId/end",
+  requireRole("super_admin"),
+  async (req, res) => {
+    const account = await planAccountFor(req, res);
+    if (!account) return;
+    const ended = await endPurchase(account.id, String(req.params.purchaseId));
+    if (!ended) {
+      res.status(404).json({ error: "This plan is not running." });
+      return;
+    }
+    await recordActivity({
+      action: "plan_ended",
+      req,
+      actor: res.locals.user,
+      target: planTarget(account),
+      detail: ended.name,
+    });
+    res.json(await getPlanSummary(account.id));
+  },
+);
+
+/** "YYYY-MM-DD", a real date. */
+const isoDay = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.")
+  .refine(
+    (day) => !Number.isNaN(Date.parse(`${day}T12:00:00.000Z`)),
+    "Choose a date.",
+  );
+const planEndBody = z.object({ endsOn: isoDay }).strict();
+
+/** "2027-12-21" in UTC, for comparing calendar days. */
+const dayOf = (date: Date) => date.toISOString().slice(0, 10);
+
+/**
+ * POST /api/admin/accounts/:id/purchases/:purchaseId/end-date { endsOn: "YYYY-MM-DD" } - moves
+ * a plan's end date (more time, less time, or back on after it ended). The date must be after
+ * today and after the plan started, and at most 5 years ahead.
+ * 200 { plan summary } | 400 { errors } | 403 | 404 (no such plan) | 409
+ */
+adminRouter.post(
+  "/accounts/:id/purchases/:purchaseId/end-date",
+  requireRole("super_admin"),
+  async (req, res) => {
+    const parsed = planEndBody.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res
+        .status(400)
+        .json({ errors: z.flattenError(parsed.error).fieldErrors });
+      return;
+    }
+    const { endsOn } = parsed.data;
+    const now = new Date();
+    const latest = new Date(now);
+    latest.setUTCFullYear(latest.getUTCFullYear() + 5);
+    if (endsOn <= dayOf(now) || endsOn > dayOf(latest)) {
+      res.status(400).json({
+        errors: {
+          endsOn: [
+            "Choose a date after today and within 5 years. To stop a plan today, use End plan.",
+          ],
+        },
+      });
+      return;
+    }
+    const account = await planAccountFor(req, res);
+    if (!account) return;
+    const changed = await setPlanEnd(
+      account.id,
+      String(req.params.purchaseId),
+      endsOn,
+      now,
+    );
+    if (!changed) {
+      res.status(404).json({ error: "This plan doesn't exist." });
+      return;
+    }
+    await recordActivity({
+      action: "plan_changed",
+      req,
+      actor: res.locals.user,
+      target: planTarget(account),
+      detail: `${changed.name}: ends ${endsOn}`,
+    });
+    res.json(await getPlanSummary(account.id));
   },
 );
 

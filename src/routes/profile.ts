@@ -6,6 +6,11 @@ import { z } from "zod";
 import { requireAuth, signedInUserId } from "../auth/require-auth.js";
 import { DUPLICATE_PHONE } from "../auth/phone.js";
 import { Prisma } from "../generated/prisma/client.js";
+import {
+  PAID_PROFILE_FIELDS,
+  onFreePlan,
+  upgradeRequired,
+} from "../plans/access.js";
 import { getProfile, phoneTaken, updateProfile } from "../profile/queries.js";
 import { profileUpdateSchema } from "../profile/schema.js";
 
@@ -32,6 +37,16 @@ profileRouter.patch("/", async (req, res) => {
   const parsed = profileUpdateSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json({ errors: z.flattenError(parsed.error).fieldErrors });
+    return;
+  }
+  if (
+    onFreePlan(res.locals.user!) &&
+    Object.keys(parsed.data).some((key) => PAID_PROFILE_FIELDS.includes(key))
+  ) {
+    upgradeRequired(
+      res,
+      "TOEFL, credential evaluation and documents are in the paid plans. Upgrade to track them.",
+    );
     return;
   }
   const userId = signedInUserId(res);

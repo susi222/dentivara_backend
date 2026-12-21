@@ -49,6 +49,15 @@ enum DocumentStatus {
   reviewed
 }
 
+/// The membership plan an applicant has (src/plans/catalog.ts). Free is the default.
+enum Plan {
+  free
+  monthly
+  yearly
+  pro
+  premium
+}
+
 enum Decision {
   accepted
   rejected
@@ -119,6 +128,11 @@ model User {
   // at once and deleted permanently DELETION_GRACE_DAYS later (src/account/deletion.ts);
   // signing in before then cancels it.
   deletionRequestedAt    DateTime?
+  // The plan in use and when it ends (null: Free, which never ends). Kept in step with the
+  // purchases by src/plans/queries.ts; a plan past its end date counts as Free.
+  plan                   Plan                    @default(free)
+  planExpiresAt          DateTime?
+  purchases              Purchase[]
   sessions               Session[]
   passwordResetTokens    PasswordResetToken[]
   emailVerificationCodes EmailVerificationCode[]
@@ -359,4 +373,27 @@ model AuditLog {
 
   @@index([createdAt])
   @@index([action, createdAt])
+}
+
+/// Something an applicant got: a plan (monthly, yearly, pro, premium) or a single service
+/// (mock interview, bench test review…), see src/plans/catalog.ts. Given by a super admin for
+/// now; online payments come later. The purchase history on the My plan page.
+model Purchase {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // A catalog id ("pro", "mock_interview").
+  item       String
+  // The price when it was bought, in US cents.
+  priceCents Int
+  startsAt   DateTime  @default(now())
+  // When a plan ends (null for a single service).
+  expiresAt  DateTime?
+  // A super admin ended it early (null: it runs to expiresAt).
+  endedAt    DateTime?
+  // "admin": given by a super admin (offline payment or testing).
+  source     String    @default("admin")
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, createdAt])
 }

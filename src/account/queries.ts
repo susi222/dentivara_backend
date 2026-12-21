@@ -1,4 +1,5 @@
 import { getPrisma } from "../db.js";
+import { catalogItem } from "../plans/catalog.js";
 
 /**
  * Everything DentiVara stores about an applicant, for "Download my data" (GDPR / CCPA access
@@ -32,6 +33,18 @@ export async function exportMyData(userId: string) {
     select: { questionType: true, createdAt: true },
     orderBy: { createdAt: "asc" },
   });
+  const purchases = await prisma.purchase.findMany({
+    where: { userId },
+    select: {
+      item: true,
+      priceCents: true,
+      startsAt: true,
+      expiresAt: true,
+      endedAt: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: "asc" },
+  });
   const sessions = await prisma.session.findMany({
     where: { userId },
     select: { createdAt: true, expiresAt: true },
@@ -57,6 +70,14 @@ export async function exportMyData(userId: string) {
     interviewPrep: prep.map((row) => ({
       item: row.questionType,
       tickedAt: row.createdAt,
+    })),
+    purchases: purchases.map((row) => ({
+      item: catalogItem(row.item)?.name ?? row.item,
+      price: `$${(row.priceCents / 100).toFixed(2)}`,
+      boughtAt: row.createdAt,
+      startsAt: row.startsAt,
+      expiresAt: row.expiresAt,
+      endedAt: row.endedAt,
     })),
     signIns: sessions.map((row) => ({
       startedAt: row.createdAt,

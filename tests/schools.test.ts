@@ -52,6 +52,7 @@ beforeEach(() => {
   vi.mocked(getSessionUser).mockResolvedValue({
     termsUpToDate: true,
     emailVerified: true,
+    plan: "premium" as const,
     id: "u1",
     name: "Test User",
     email: "test@example.com",

@@ -2,8 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import type { CookieOptions, Request, Response } from "express";
 import { getPrisma } from "../db.js";
 import { env } from "../env.js";
-import type { Role } from "../generated/prisma/client.js";
+import type { Plan, Role } from "../generated/prisma/client.js";
 import { termsUpToDate } from "../legal/terms.js";
+import { effectivePlan } from "../plans/access.js";
 
 /** Name of the httpOnly cookie that holds the random session token. */
 export const SESSION_COOKIE = "dentivara_session";
@@ -24,6 +25,8 @@ export type SessionUser = {
   termsUpToDate: boolean;
   /** False: an applicant who hasn't entered the code emailed at sign-up yet. */
   emailVerified: boolean;
+  /** The plan in use ("free" once a paid plan has ended). */
+  plan: Plan;
 };
 
 /** Fields to select for a SessionUser; turn the row into one with toSessionUser. */
@@ -37,6 +40,8 @@ export const sessionUserSelect = {
   deletionRequestedAt: true,
   termsVersion: true,
   emailVerifiedAt: true,
+  plan: true,
+  planExpiresAt: true,
 } as const;
 
 /** "First Last" (or just one of them when the other is empty). */
@@ -52,6 +57,8 @@ export function toSessionUser(user: {
   role: Role;
   termsVersion: string | null;
   emailVerifiedAt: Date | null;
+  plan?: Plan;
+  planExpiresAt?: Date | null;
 }): SessionUser {
   return {
     id: user.id,
@@ -61,6 +68,7 @@ export function toSessionUser(user: {
     termsUpToDate: termsUpToDate(user),
     // Staff accounts are made by a super admin, so only applicants verify their email.
     emailVerified: user.role !== "user" || user.emailVerifiedAt != null,
+    plan: effectivePlan(user.plan ?? "free", user.planExpiresAt ?? null),
   };
 }
 

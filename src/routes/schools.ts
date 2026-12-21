@@ -1,6 +1,13 @@
 import { Router } from "express";
 import { requireAuth } from "../auth/require-auth.js";
 import {
+  freeSchoolSlugs,
+  LOCKED_SCHOOL,
+  maskSchool,
+  onFreePlan,
+  upgradeRequired,
+} from "../plans/access.js";
+import {
   getSchoolBySlug,
   listSchools,
   listStates,
@@ -36,14 +43,21 @@ schoolsRouter.get("/", async (req, res) => {
     return;
   }
 
-  const [schools, states] = await Promise.all([
+  const free = onFreePlan(res.locals.user!);
+  const [schools, states, open] = await Promise.all([
     listSchools(filters.data),
     listStates(),
+    free ? freeSchoolSlugs() : null,
   ]);
-  res.json({ count: schools.length, schools, states });
+  // Free sees every school's name and place, and the details of its 5 open schools.
+  const shown = open ? schools.map((s) => maskSchool(s, open)) : schools;
+  res.json({ count: shown.length, schools: shown, states });
 });
 
-/** GET /api/schools/:slug - full details for one dental school. */
+/**
+ * GET /api/schools/:slug - full details for one dental school. On the Free plan, a school outside
+ * its 5 answers 402 { error, code: "upgrade_required", school: { name and place } }.
+ */
 schoolsRouter.get("/:slug", async (req, res) => {
   const { slug } = req.params;
   if (!/^[a-z0-9-]{1,120}$/.test(slug)) {
@@ -54,6 +68,16 @@ schoolsRouter.get("/:slug", async (req, res) => {
   const school = await getSchoolBySlug(slug);
   if (!school) {
     res.status(404).json(NOT_FOUND);
+    return;
+  }
+  if (
+    onFreePlan(res.locals.user!) &&
+    !(await freeSchoolSlugs()).has(school.slug)
+  ) {
+    const { name, university, city, state, programType } = school;
+    upgradeRequired(res, LOCKED_SCHOOL, {
+      school: { slug, name, university, city, state, programType },
+    });
     return;
   }
   res.json({ school });

@@ -182,3 +182,13 @@ export async function readinessForSchool(userId: string, slug: string) {
     readiness: schoolReadiness(profile, requirements, application),
   };
 }
+
+/** How many schools the user tracks in Apply & Track, and whether one of them is `slug`. */
+export async function trackedCount(userId: string, slug: string) {
+  const prisma = getPrisma();
+  const [count, mine] = await Promise.all([
+    prisma.appliedSchool.count({ where: { userId } }),
+    prisma.appliedSchool.count({ where: { userId, school: { slug } } }),
+  ]);
+  return { count, tracked: mine > 0 };
+}

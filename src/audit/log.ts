@@ -48,6 +48,10 @@ export const AUDIT_ACTIONS = [
   "application_updated",
   "application_removed",
   "interview_prep_updated",
+  // A super admin gave an applicant a plan or service (detail: "Pro"), or ended a plan early.
+  "plan_granted",
+  "plan_ended",
+  "plan_changed",
   // Asked for a password reset email ("Forgot password?"), or for a new sign-up code.
   "password_reset_requested",
   "verification_code_resent",

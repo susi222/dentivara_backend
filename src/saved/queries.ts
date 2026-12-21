@@ -40,3 +40,13 @@ export async function unsaveSchool(userId: string, slug: string) {
     where: { userId, school: { slug } },
   });
 }
+
+/** How many schools the user has saved, and whether one of them is `slug`. */
+export async function savedCount(userId: string, slug: string) {
+  const prisma = getPrisma();
+  const [count, mine] = await Promise.all([
+    prisma.savedSchool.count({ where: { userId } }),
+    prisma.savedSchool.count({ where: { userId, school: { slug } } }),
+  ]);
+  return { count, saved: mine > 0 };
+}

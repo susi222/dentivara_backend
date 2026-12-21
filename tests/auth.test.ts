@@ -66,6 +66,7 @@ const user = {
   // They agreed to the current terms, so the app does not ask again.
   termsUpToDate: true,
   emailVerified: true,
+  plan: "free" as const,
 };
 /** The same user as a database row. */
 const userRow = {

@@ -22,6 +22,16 @@ vi.mock("../src/admin/queries", async (importOriginal) => {
     userRole: vi.fn(),
   };
 });
+vi.mock("../src/plans/queries", () => ({
+  getPlanSummary: vi.fn().mockResolvedValue({
+    plan: "free",
+    startedAt: null,
+    expiresAt: null,
+    purchases: [],
+  }),
+  addPurchase: vi.fn(),
+  endPurchase: vi.fn(),
+}));
 vi.mock("../src/audit/log", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/audit/log")>();
   return {
@@ -71,6 +81,7 @@ function signedInAs(role: Role, id = "me") {
   vi.mocked(getSessionUser).mockResolvedValue({
     termsUpToDate: true,
     emailVerified: true,
+    plan: "premium" as const,
     id,
     name: "Signed In",
     email: "me@example.com",
