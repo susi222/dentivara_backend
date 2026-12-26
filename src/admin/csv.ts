@@ -1,5 +1,6 @@
 import { ROLE_NAMES } from "../auth/roles.js";
-import type { Role } from "../generated/prisma/client.js";
+import type { Plan, Role } from "../generated/prisma/client.js";
+import { planName } from "../plans/catalog.js";
 
 /**
  * CSV for the admin downloads (users, activity). Values are quoted when needed, and cells that
@@ -103,6 +104,8 @@ type ExportUser = {
   readiness: { percent: number };
   applicationCount: number;
   savedCount: number;
+  plan: Plan;
+  planExpiresAt: Date | null;
 };
 
 /** The users download: everything on their Profile page, with the same wording. */
@@ -113,6 +116,8 @@ export function usersCsv(users: ExportUser[]): string {
       "Last name",
       "Email",
       "Role",
+      "Plan",
+      "Plan ends",
       "Phone",
       "State of residence",
       "Time zone",
@@ -148,6 +153,8 @@ export function usersCsv(users: ExportUser[]): string {
       p.lastName,
       p.email,
       ROLE_NAMES[u.role],
+      u.role === "user" ? planName(u.plan) : "",
+      u.role === "user" ? date(u.planExpiresAt) : "",
       p.phone,
       p.state,
       p.timeZone ? TIME_ZONE[p.timeZone] : "",

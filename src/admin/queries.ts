@@ -1,6 +1,8 @@
 import { listApplications } from "../applications/queries.js";
 import { getPrisma } from "../db.js";
-import { Prisma, type Role } from "../generated/prisma/client.js";
+import { Prisma, type Plan, type Role } from "../generated/prisma/client.js";
+import { effectivePlan } from "../plans/access.js";
+import { SERVICES, type ServiceId } from "../plans/catalog.js";
 import { termsUpToDate } from "../legal/terms.js";
 import { profileSelect } from "../profile/select.js";
 import { preparationReadiness } from "../readiness/calculate.js";
@@ -31,6 +33,8 @@ const adminUserSelect = {
   deletionRequestedAt: true,
   termsAcceptedAt: true,
   termsVersion: true,
+  plan: true,
+  planExpiresAt: true,
   ...profileSelect,
   _count: { select: { savedSchools: true, appliedSchools: true } },
 } as const satisfies Prisma.UserSelect;
@@ -49,8 +53,11 @@ function toAdminUser({ _count, ...user }: AdminUserRow) {
     deletionRequestedAt,
     termsAcceptedAt,
     termsVersion,
+    plan,
+    planExpiresAt,
     ...profile
   } = user;
+  const current = effectivePlan(plan, planExpiresAt);
   return {
     id,
     role,
@@ -65,6 +72,9 @@ function toAdminUser({ _count, ...user }: AdminUserRow) {
     termsAcceptedAt,
     termsVersion,
     termsUpToDate: termsUpToDate({ role, termsVersion }),
+    // The plan in force now (Free once a paid plan has run out) and when it ends.
+    plan: current,
+    planExpiresAt: current === "free" ? null : planExpiresAt,
     profile,
     readiness: preparationReadiness(profile),
     savedCount: _count.savedSchools,
@@ -196,38 +206,95 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * Figures for the top of the admin Users page, across all applicants: how many there are and how
  * many joined this week, how many signed in during the last 24 hours (lastLoginAt), how many are applying to
- * at least one school, and their average preparation readiness.
+ * at least one school, and their average preparation readiness. Also, for the plans: how many
+ * applicants are on each plan now, how many paid plans end in the next 30 days, and how many of
+ * each single service have been bought.
  */
 export async function adminStats(now = new Date()) {
   const prisma = getPrisma();
   const applicant = { role: "user" } as const;
-  const [applicants, newThisWeek, signedInToday, applying, profiles] =
-    await Promise.all([
-      prisma.user.count({ where: applicant }),
-      prisma.user.count({
-        where: {
-          ...applicant,
-          createdAt: { gte: new Date(now.getTime() - 7 * DAY_MS) },
-        },
-      }),
-      prisma.user.count({
-        where: {
-          ...applicant,
-          lastLoginAt: { gte: new Date(now.getTime() - DAY_MS) },
-        },
-      }),
-      prisma.user.count({
-        where: { ...applicant, appliedSchools: { some: {} } },
-      }),
-      prisma.user.findMany({ where: applicant, select: profileSelect }),
-    ]);
+  const serviceIds = Object.keys(SERVICES) as ServiceId[];
+  const [
+    applicants,
+    newThisWeek,
+    signedInToday,
+    applying,
+    profiles,
+    paid,
+    endingSoon,
+    bought,
+  ] = await Promise.all([
+    prisma.user.count({ where: applicant }),
+    prisma.user.count({
+      where: {
+        ...applicant,
+        createdAt: { gte: new Date(now.getTime() - 7 * DAY_MS) },
+      },
+    }),
+    prisma.user.count({
+      where: {
+        ...applicant,
+        lastLoginAt: { gte: new Date(now.getTime() - DAY_MS) },
+      },
+    }),
+    prisma.user.count({
+      where: { ...applicant, appliedSchools: { some: {} } },
+    }),
+    prisma.user.findMany({ where: applicant, select: profileSelect }),
+    // Paid plans still running; everyone else is on Free.
+    prisma.user.groupBy({
+      by: ["plan"],
+      where: {
+        ...applicant,
+        plan: { not: "free" },
+        planExpiresAt: { gt: now },
+      },
+      _count: { _all: true },
+    }),
+    // Paid plans that end within the next 30 days.
+    prisma.user.count({
+      where: {
+        ...applicant,
+        plan: { not: "free" },
+        planExpiresAt: { gt: now, lte: new Date(now.getTime() + 30 * DAY_MS) },
+      },
+    }),
+    // Single services bought by applicants, of each kind.
+    prisma.purchase.groupBy({
+      by: ["item"],
+      where: { item: { in: serviceIds }, user: applicant },
+      _count: { _all: true },
+    }),
+  ]);
+  const services = Object.fromEntries(
+    serviceIds.map((id) => [id, 0]),
+  ) as Record<ServiceId, number>;
+  for (const row of bought) services[row.item as ServiceId] = row._count._all;
+  const plans: Record<Plan, number> = {
+    free: 0,
+    monthly: 0,
+    yearly: 0,
+    pro: 0,
+    premium: 0,
+  };
+  for (const row of paid) plans[row.plan] = row._count._all;
+  plans.free = applicants - paid.reduce((sum, row) => sum + row._count._all, 0);
   const averageReadiness = profiles.length
     ? Math.round(
         profiles.reduce((sum, p) => sum + preparationReadiness(p).percent, 0) /
           profiles.length,
       )
     : 0;
-  return { applicants, newThisWeek, signedInToday, applying, averageReadiness };
+  return {
+    applicants,
+    newThisWeek,
+    signedInToday,
+    applying,
+    averageReadiness,
+    plans,
+    endingSoon,
+    services,
+  };
 }
 
 /** Who an account belongs to, for the account actions; null if there is no such account. */
@@ -327,6 +394,11 @@ export async function deleteAccount(account: {
     prisma.savedSchool.deleteMany({ where: { userId: id } }),
     prisma.appliedSchool.deleteMany({ where: { userId: id } }),
     prisma.interviewPrepProgress.deleteMany({ where: { userId: id } }),
+    // Why they unsubscribed stays in the counts, without their own words.
+    prisma.emailUnsubscribe.updateMany({
+      where: { userId: id },
+      data: { note: null },
+    }),
     prisma.user.delete({ where: { id } }),
   ]);
 }

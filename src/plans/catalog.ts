@@ -26,7 +26,7 @@ export const PAID_PLANS = Object.keys(PLANS) as PaidPlan[];
 
 /** Single services anyone can buy on their own (no expiry). */
 export const SERVICES = {
-  interview_prep: { name: "Interview prep (90 min)", priceCents: 200_00 },
+  interview_prep: { name: "Interview prep (90 min)", priceCents: 100_00 },
   mock_interview: {
     name: "Mock interview and review (90 min)",
     priceCents: 200_00,
@@ -80,3 +80,30 @@ export function addMonths(from: Date, months: number): Date {
   end.setUTCDate(Math.min(day, lastDay));
   return end;
 }
+
+/** Midnight UTC at the start of the day `date` falls on. */
+export function dayStart(date: Date): Date {
+  return new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+  );
+}
+
+/**
+ * The last moment of a plan that starts on `from` and lasts `months` months: a month runs from
+ * the start date to the day before the same date next month, to the end of that day (UTC).
+ * Dec 25 + 1 month ends Jan 24 at 23:59:59.999; Dec 25 + 12 months ends Dec 24 next year.
+ */
+export function planEnd(from: Date, months: number): Date {
+  return new Date(dayStart(addMonths(from, months)).getTime() - 1);
+}
+
+/** The end of the day `day` ("2027-03-14"), UTC: the last moment of a plan that ends that day. */
+export function endOfDay(day: string): Date {
+  return new Date(`${day}T23:59:59.999Z`);
+}
+
+/**
+ * A plan set to renew stays open this long after its end, while Stripe takes the renewal
+ * payment (and tries again if a card is declined). Not renewed by then, it becomes Free.
+ */
+export const RENEWAL_GRACE_DAYS = 3;

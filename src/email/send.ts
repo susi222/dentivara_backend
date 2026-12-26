@@ -7,6 +7,8 @@ export type Email = {
   /** Plain-text body: always sent, and what clients without HTML show. */
   text: string;
   html: string;
+  /** Extra headers, e.g. List-Unsubscribe on the optional emails. */
+  headers?: Record<string, string>;
 };
 
 /**

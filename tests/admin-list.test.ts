@@ -164,3 +164,45 @@ describe("database filters", () => {
     }
   });
 });
+
+describe("filtering by plan", () => {
+  const now = day(30);
+  const people = {
+    role: { in: ["user", "doctor_instructor", "general_instructor"] },
+  };
+
+  it("Free includes plans that have run out", () => {
+    expect(userWhere({ plan: "free" }, now)).toEqual({
+      ...people,
+      AND: [
+        {
+          OR: [
+            { plan: "free" },
+            { planExpiresAt: null },
+            { planExpiresAt: { lte: now } },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("a paid plan, or any paid plan, only while it is running", () => {
+    expect(userWhere({ plan: "pro" }, now)).toEqual({
+      ...people,
+      AND: [{ plan: "pro", planExpiresAt: { gt: now } }],
+    });
+    expect(userWhere({ plan: "paid" }, now)).toEqual({
+      ...people,
+      AND: [{ plan: { not: "free" }, planExpiresAt: { gt: now } }],
+    });
+  });
+
+  it("keeps the search working alongside it", () => {
+    const where = userWhere({ plan: "premium", q: "asha" }, now);
+    expect(where.OR).toHaveLength(3);
+    expect(where.AND).toEqual([
+      { plan: "premium", planExpiresAt: { gt: now } },
+    ]);
+    expect(userListQuery.safeParse({ plan: "gold" }).success).toBe(false);
+  });
+});

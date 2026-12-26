@@ -48,6 +48,8 @@ export type SignupDetails = {
   phoneKey: string;
   passwordHash: string;
   termsVersion: string;
+  /** Ticked the optional emails box (tips and updates). */
+  marketingEmails?: boolean;
 };
 
 function setSignupCookie(res: Response, token: string, expiresAt: Date) {
@@ -198,6 +200,8 @@ export async function completeSignup(
         termsVersion: row.termsVersion,
         // They agreed to the terms when they filled in the form.
         termsAcceptedAt: row.createdAt,
+        marketingEmails: row.marketingEmails,
+        marketingEmailsAt: row.marketingEmails ? row.createdAt : null,
         emailVerifiedAt: now,
         lastLoginAt: now,
       },

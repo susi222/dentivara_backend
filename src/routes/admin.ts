@@ -33,7 +33,11 @@ import {
   signedInUserId,
 } from "../auth/require-auth.js";
 import { ASSIGNABLE_ROLES, isPerson, ROLE_NAMES } from "../auth/roles.js";
-import { CATALOG_ITEMS, catalogItem } from "../plans/catalog.js";
+import { CATALOG_ITEMS, catalogItem, isPaidPlan } from "../plans/catalog.js";
+import { cancelPlan } from "../payments/cancel.js";
+import { CheckoutError } from "../payments/common.js";
+import { stopRenewals } from "../payments/renewals.js";
+import { cancelDetail } from "./payments.js";
 import {
   addPurchase,
   endPurchase,
@@ -42,6 +46,7 @@ import {
 } from "../plans/queries.js";
 import { createAdminSchema, newPassword } from "../auth/validation.js";
 import { DELETED_USER } from "../audit/privacy.js";
+import { unsubscribeReport } from "../email/unsubscribe.js";
 
 export const adminRouter = Router();
 
@@ -65,6 +70,18 @@ adminRouter.get("/users", async (req, res) => {
 adminRouter.get("/stats", async (_req, res) => {
   res.json(await adminStats());
 });
+
+/**
+ * GET /api/admin/unsubscribes - why people turned off the optional emails (super admins).
+ * 200 { total, last30Days, reasons, latest }
+ */
+adminRouter.get(
+  "/unsubscribes",
+  requireRole("super_admin"),
+  async (_req, res) => {
+    res.json(await unsubscribeReport());
+  },
+);
 
 /**
  * GET /api/admin/users/export?<the Users filters> - every matching applicant as a CSV file.
@@ -556,6 +573,14 @@ adminRouter.post(
       res.status(404).json({ error: "This plan is not running." });
       return;
     }
+    // Nothing more is charged for a plan that has ended.
+    if (isPaidPlan(ended.item)) {
+      try {
+        await stopRenewals(account.id, { plan: ended.item });
+      } catch (error) {
+        console.error("Could not stop the ended plan's renewal", error);
+      }
+    }
     await recordActivity({
       action: "plan_ended",
       req,
@@ -564,6 +589,53 @@ adminRouter.post(
       detail: ended.name,
     });
     res.json(await getPlanSummary(account.id));
+  },
+);
+
+const adminCancelBody = z
+  .object({ expectedRefundCents: z.number().int().min(0) })
+  .strict();
+
+/**
+ * POST /api/admin/accounts/:id/cancel-plan { expectedRefundCents } - cancels the applicant's
+ * plan as they could themselves: renewal stops, the refund by the month goes back to their card,
+ * and the plan runs to the end of the month it's in.
+ * 200 { plan summary } | 400 | 403 | 404 | 409 (no plan, already cancelled, refund changed)
+ */
+adminRouter.post(
+  "/accounts/:id/cancel-plan",
+  requireRole("super_admin"),
+  async (req, res) => {
+    const parsed = adminCancelBody.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Confirm the refund amount shown." });
+      return;
+    }
+    const account = await planAccountFor(req, res);
+    if (!account) return;
+    try {
+      const result = await cancelPlan(account.id, {
+        ...parsed.data,
+        byAdmin: true,
+      });
+      await recordActivity({
+        action:
+          result.refundStatus === "failed" ? "refund_failed" : "plan_cancelled",
+        req,
+        actor: res.locals.user,
+        target: planTarget(account),
+        detail: cancelDetail(result),
+      });
+      res.json(await getPlanSummary(account.id));
+    } catch (error) {
+      if (error instanceof CheckoutError) {
+        res
+          .status(error.status)
+          .json({ error: error.message, code: error.code });
+        return;
+      }
+      throw error;
+    }
   },
 );
 

@@ -44,6 +44,27 @@ const schema = z.object({
     .string()
     .regex(/^\d{6}$/, { error: "MASTER_EMAIL_CODE must be 6 digits." })
     .optional(),
+
+  // Online payments with Stripe (src/payments). Leave the key unset to turn payments off (the
+  // My plan page then asks people to email us). Test keys ("sk_test_…") move no real money.
+  STRIPE_SECRET_KEY: z
+    .string()
+    .regex(/^(sk|rk)_(test|live)_\w+$/, {
+      error: "STRIPE_SECRET_KEY must be a Stripe secret key (sk_test_…).",
+    })
+    .optional(),
+  // The signing secret of the webhook ("whsec_…"): proves a message really came from Stripe.
+  STRIPE_WEBHOOK_SECRET: z.string().startsWith("whsec_").optional(),
+  // A live key ("sk_live_…", real money) is refused unless this is "true".
+  STRIPE_ALLOW_LIVE: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  // End-to-end tests only: with NODE_ENV=test, Stripe calls go to this stand-in server instead
+  // of Stripe (http://127.0.0.1:12111). Ignored in development and production.
+  STRIPE_TEST_API_URL: z.url().optional(),
+  // The frontend's address, where Stripe sends people back after paying.
+  APP_URL: z.url().default("http://localhost:3000"),
 });
 
 export const env = schema.parse(process.env);

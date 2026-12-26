@@ -5,12 +5,18 @@ import express, {
   type Response,
 } from "express";
 import { runCleanup } from "./cleanup.js";
+import {
+  sendPlanEndingEmails,
+  sendRenewalReminders,
+} from "./payments/reminders.js";
 import { env } from "./env.js";
 import { accountRouter } from "./routes/account.js";
 import { adminRouter } from "./routes/admin.js";
 import { applicationsRouter, readinessRouter } from "./routes/applications.js";
 import { authRouter } from "./routes/auth.js";
+import { emailsRouter } from "./routes/emails.js";
 import { interviewRouter } from "./routes/interview.js";
+import { paymentsRouter, stripeWebhook } from "./routes/payments.js";
 import { planRouter } from "./routes/plan.js";
 import { profileRouter } from "./routes/profile.js";
 import { savedRouter } from "./routes/saved.js";
@@ -36,6 +42,14 @@ export function createApp() {
     next();
   });
 
+  // Stripe's payment messages: the signature is checked on the exact bytes sent, so this one
+  // route reads the body raw, before the JSON parser.
+  app.post(
+    "/api/payments/webhook",
+    express.raw({ type: "*/*", limit: "1mb" }),
+    stripeWebhook,
+  );
+
   // Only JSON bodies are accepted; with the SameSite=Lax session cookie this also blocks
   // cross-site form posts.
   app.use(express.json({ limit: "10kb" }));
@@ -55,7 +69,13 @@ export function createApp() {
       return;
     }
     try {
-      res.json(await runCleanup());
+      const cleaned = await runCleanup();
+      // The same daily run sends the "your plan renews soon" and "ends soon" emails.
+      res.json({
+        ...cleaned,
+        renewalReminders: await sendRenewalReminders(),
+        planEndingEmails: await sendPlanEndingEmails(),
+      });
     } catch (error) {
       next(error);
     }
@@ -69,7 +89,9 @@ export function createApp() {
   app.use("/api/interview-prep", interviewRouter);
   app.use("/api/admin", adminRouter);
   app.use("/api/account", accountRouter);
+  app.use("/api/emails", emailsRouter);
   app.use("/api/plan", planRouter);
+  app.use("/api/payments", paymentsRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found." });

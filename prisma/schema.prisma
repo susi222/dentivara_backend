@@ -133,6 +133,20 @@ model User {
   plan                   Plan                    @default(free)
   planExpiresAt          DateTime?
   purchases              Purchase[]
+  orders                 Order[]
+  subscriptions          Subscription[]
+  // The user's customer record at Stripe (their saved card for renewals is kept there, never
+  // here). Null until their first online payment.
+  stripeCustomerId       String?                 @unique
+  // Optional emails (tips and updates): the sign-up box (ticked to start with) or Profile.
+  // Off for accounts made another way. Account and payment emails are always sent. When it
+  // was last changed.
+  marketingEmails        Boolean                 @default(false)
+  marketingEmailsAt      DateTime?
+  // The secret in the unsubscribe link of those emails (made with the first one): it lets the
+  // link work without signing in.
+  emailToken             String?                 @unique
+  unsubscribes           EmailUnsubscribe[]
   sessions               Session[]
   passwordResetTokens    PasswordResetToken[]
   emailVerificationCodes EmailVerificationCode[]
@@ -176,6 +190,8 @@ model PendingSignup {
   phoneKey        String   @unique
   passwordHash    String
   termsVersion    String
+  // The optional emails box at sign-up (tips and updates).
+  marketingEmails Boolean  @default(false)
   codeHash        String
   codeExpiresAt   DateTime
   // Codes entered for the current code so far (right or wrong).
@@ -379,21 +395,223 @@ model AuditLog {
 /// (mock interview, bench test review…), see src/plans/catalog.ts. Given by a super admin for
 /// now; online payments come later. The purchase history on the My plan page.
 model Purchase {
-  id         String    @id @default(cuid())
-  userId     String
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id               String    @id @default(cuid())
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   // A catalog id ("pro", "mock_interview").
-  item       String
+  item             String
   // The price when it was bought, in US cents.
-  priceCents Int
-  startsAt   DateTime  @default(now())
+  priceCents       Int
+  startsAt         DateTime  @default(now())
   // When a plan ends (null for a single service).
-  expiresAt  DateTime?
+  expiresAt        DateTime?
   // A super admin ended it early (null: it runs to expiresAt).
-  endedAt    DateTime?
-  // "admin": given by a super admin (offline payment or testing).
-  source     String    @default("admin")
-  createdAt  DateTime  @default(now())
+  endedAt          DateTime?
+  // The plan was cancelled (by the user or an admin): it runs to the end of the month it was
+  // in (expiresAt moved there), or ended at once with a full refund (endedAt).
+  cancelledAt      DateTime?
+  // When the "your plan ends in 7 days" email was sent (plans without auto-renew), so it's
+  // sent once.
+  endingRemindedAt DateTime?
+  // "admin": given by a super admin (offline payment or testing). "stripe": paid online.
+  source           String    @default("admin")
+  // The online order that paid for it (null: given by a super admin).
+  orderId          String?
+  order            Order?    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  refunds          Refund[]
+  createdAt        DateTime  @default(now())
+
+  // An order gives each of its items once, however many times Stripe tells us it was paid.
+  @@unique([orderId, item])
+  @@index([userId, createdAt])
+}
+
+enum OrderKind {
+  // Bought from the cart.
+  checkout
+  // A plan's automatic renewal, charged by Stripe.
+  renewal
+}
+
+enum OrderStatus {
+  // Sent to Stripe's payment page; not paid yet.
+  pending
+  // Paid, and the plan or services were given (fulfilledAt).
+  paid
+  // The payment page closed or timed out without a payment.
+  expired
+  // Stripe says it was paid but the amount or currency doesn't match: not given, needs a look.
+  review
+}
+
+/**
+ * One checkout: what was in the cart, at the prices of that moment (src/payments). Paid on
+ * Stripe's own page, so card numbers never reach DentiVara. Never deleted: it's the record of
+ * the payment.
+ */
+model Order {
+  id                    String           @id @default(cuid())
+  // Null once the account is deleted: the payment record itself is kept for the accounts.
+  userId                String?
+  user                  User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  // The email at checkout (the account email may change later).
+  email                 String
+  kind                  OrderKind        @default(checkout)
+  status                OrderStatus      @default(pending)
+  // The total charged, in US cents.
+  totalCents            Int
+  currency              String           @default("usd")
+  // Stripe's test mode (no real money) or live.
+  testMode              Boolean          @default(true)
+  stripeSessionId       String?          @unique
+  stripePaymentIntentId String?          @unique
+  // The Stripe invoice of a renewal (or of the first payment of a renewing plan).
+  stripeInvoiceId       String?          @unique
+  // The renewing plan this order started or renewed.
+  subscriptionId        String?
+  subscription          Subscription?    @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  paidAt                DateTime?
+  // When the plan and services were given (in the same step as marking it paid).
+  fulfilledAt           DateTime?
+  // An upgrade: the plan it replaces (a Purchase id) and the credit taken off the price for
+  // that plan's unused months, in US cents. 0 and null for other orders.
+  upgradeFromId         String?
+  creditCents           Int              @default(0)
+  // Keep the card for automatic renewal after an upgrade (the renewal starts once it's paid).
+  renewAfterPaid        Boolean          @default(false)
+  items                 OrderItem[]
+  refunds               Refund[]
+  attempts              PaymentAttempt[]
+  purchases             Purchase[]
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
 
   @@index([userId, createdAt])
+  @@index([status, createdAt])
+}
+
+/// A line of an order: a plan or a single service, with its name and price frozen.
+model OrderItem {
+  id         String @id @default(cuid())
+  orderId    String
+  order      Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  // A catalog id ("pro", "mock_interview").
+  item       String
+  name       String
+  priceCents Int
+
+  @@unique([orderId, item])
+}
+
+enum PaymentAttemptStatus {
+  succeeded
+  failed
+  expired
+}
+
+/// Every try to pay an order, successful or not, as Stripe reported it.
+model PaymentAttempt {
+  id                    String               @id @default(cuid())
+  orderId               String
+  order                 Order                @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status                PaymentAttemptStatus
+  amountCents           Int
+  // Stripe's reason for a failure ("card_declined", "insufficient_funds"…) and its message.
+  failureCode           String?
+  failureMessage        String?
+  // Only the card brand and last 4 digits are kept, never the card number.
+  cardBrand             String?
+  cardLast4             String?
+  stripePaymentIntentId String?
+  // The Stripe event it came from: one attempt per event.
+  stripeEventId         String               @unique
+  createdAt             DateTime             @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+/// Every message Stripe sent us, kept once by its id so a repeated message is never handled twice.
+model StripeEvent {
+  id          String    @id
+  type        String
+  receivedAt  DateTime  @default(now())
+  // Null: not handled yet (or it failed: see error; Stripe sends it again).
+  processedAt DateTime?
+  error       String?
+}
+
+/**
+ * A plan set to renew automatically: Stripe charges the saved card at the end of each period
+ * and DentiVara adds the next period (src/payments/renewals.ts). Monthly renews by default,
+ * Yearly, Pro and Premium only if asked; the user can switch it off or on at any time.
+ */
+model Subscription {
+  id                   String   @id @default(cuid())
+  // Null once the account is deleted (the payment records are kept).
+  userId               String?
+  user                 User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  plan                 Plan
+  stripeSubscriptionId String   @unique
+  // Stripe's status: active, trialing (renewal switched on, first charge at the plan's end),
+  // past_due (a renewal payment failed; Stripe tries again), canceled, unpaid…
+  status               String
+  // False: switched off; it stops at the end of the period it's in.
+  renews               Boolean  @default(true)
+  // The day the first period started: every period is counted from it (a month runs to the
+  // day before the same date next month).
+  anchorAt             DateTime
+  // How many periods have been paid, the first included.
+  periodsPaid          Int      @default(1)
+  // The period (periodsPaid when sent) the "your plan renews soon" email was sent for.
+  remindedPeriod       Int?
+  orders               Order[]
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([userId, status])
+}
+
+// Money given back for a cancelled plan (src/payments/cancel.ts). Saved before Stripe is asked,
+// so a refund is never sent twice; its status follows what Stripe says.
+model Refund {
+  id             String    @id @default(cuid())
+  // The payment it gives money back from (kept even when the account is deleted).
+  orderId        String
+  order          Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  // The cancelled plan (null once the account and its purchases are deleted).
+  purchaseId     String?
+  purchase       Purchase? @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  amountCents    Int
+  // pending (being sent), succeeded, failed (see failureMessage; an admin follows up).
+  status         String    @default("pending")
+  stripeRefundId String?   @unique
+  failureMessage String?
+  // Who cancelled: the user, or a super admin for them.
+  byAdmin        Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // One refund per cancelled plan.
+  @@unique([purchaseId])
+  @@index([orderId])
+}
+
+/// Someone turned off the optional emails (tips and updates), and why if they said.
+model EmailUnsubscribe {
+  id        String   @id @default(cuid())
+  // Null once the account is deleted (the reason is kept for the counts; the note is cleared).
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  // "email_link": the page the email's link opens. "one_click": the email app's own
+  // Unsubscribe button. "profile": the box on the Profile page.
+  source    String
+  // too_many, not_relevant, not_asked, done_applying or other (null: not said).
+  reason    String?
+  // Their own words, if they wrote any (at most 500 characters).
+  note      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([createdAt])
+  @@index([userId])
 }

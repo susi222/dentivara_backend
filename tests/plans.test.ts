@@ -13,6 +13,8 @@ const db = vi.hoisted(() => ({
     findFirst: vi.fn(),
     update: vi.fn(),
   },
+  // Plans set to renew automatically (none unless a test says so).
+  subscription: { findMany: vi.fn(), findFirst: vi.fn() },
 }));
 vi.mock("../src/db", () => ({ getPrisma: () => db }));
 
@@ -49,7 +51,7 @@ import { recordActivity } from "../src/audit/log";
 import { getSessionUser, SESSION_COOKIE } from "../src/auth/session";
 import { setQuestionTypeReady } from "../src/interview/queries";
 import { effectivePlan, maskSchool } from "../src/plans/access";
-import { addMonths } from "../src/plans/catalog";
+import { addMonths, planEnd } from "../src/plans/catalog";
 import { updateProfile } from "../src/profile/queries";
 
 const app = createApp();
@@ -104,6 +106,8 @@ beforeEach(() => {
   db.savedSchool.count.mockResolvedValue(0);
   db.savedSchool.createMany.mockResolvedValue({ count: 1 });
   db.appliedSchool.count.mockResolvedValue(0);
+  db.subscription.findMany.mockResolvedValue([]);
+  db.subscription.findFirst.mockResolvedValue(null);
 });
 
 describe("plan dates", () => {
@@ -113,6 +117,16 @@ describe("plan dates", () => {
     );
     expect(addMonths(new Date("2027-01-31T00:00:00Z"), 1).toISOString()).toBe(
       "2027-02-28T00:00:00.000Z",
+    );
+  });
+
+  it("ends a month on the day before the same date next month, at the end of that day", () => {
+    const start = new Date("2026-12-25T10:30:00Z");
+    expect(planEnd(start, 1).toISOString()).toBe("2027-01-24T23:59:59.999Z");
+    expect(planEnd(start, 12).toISOString()).toBe("2027-12-24T23:59:59.999Z");
+    // A start on the 31st: February has no 31st, so the month ends on Feb 27.
+    expect(planEnd(new Date("2027-01-31T08:00:00Z"), 1).toISOString()).toBe(
+      "2027-02-27T23:59:59.999Z",
     );
   });
 
@@ -308,6 +322,12 @@ describe("GET /api/plan", () => {
       plan: "pro",
       startedAt: start.toISOString(),
       expiresAt: end.toISOString(),
+      renewal: {
+        renews: false,
+        paymentFailed: false,
+        nextStartsOn: new Date(end.getTime() + 1).toISOString(),
+        priceCents: 1499_00,
+      },
     });
     expect(
       res.body.purchases.map((p: { name: string; status: string }) => [
@@ -324,6 +344,44 @@ describe("GET /api/plan", () => {
     vi.mocked(getSessionUser).mockResolvedValue(null);
     const res = await request(app).get("/api/plan");
     expect(res.status).toBe(401);
+  });
+});
+
+describe("plans set to renew", () => {
+  it("stay open for 3 days past their end while Stripe takes the payment", async () => {
+    const end = new Date(Date.now() - 2 * 86_400_000);
+    const start = new Date(end.getTime() - 30 * 86_400_000);
+    // The account's plan was set with the 3 extra days.
+    db.user.findUnique.mockResolvedValue({
+      plan: "monthly",
+      planExpiresAt: new Date(end.getTime() + 3 * 86_400_000),
+    });
+    db.purchase.findMany.mockResolvedValue([
+      {
+        id: "p1",
+        item: "monthly",
+        priceCents: 20_00,
+        startsAt: start,
+        expiresAt: end,
+        endedAt: null,
+        source: "stripe",
+        createdAt: start,
+      },
+    ]);
+    db.subscription.findMany.mockResolvedValue([{ plan: "monthly" }]);
+    db.subscription.findFirst.mockResolvedValue({
+      plan: "monthly",
+      renews: true,
+      status: "past_due",
+    });
+    const res = await request(app).get("/api/plan").set("Cookie", cookie);
+    expect(res.body).toMatchObject({
+      plan: "monthly",
+      // Its own last day is shown, not the extra days.
+      expiresAt: end.toISOString(),
+      renewal: { renews: true, paymentFailed: true, priceCents: 20_00 },
+    });
+    expect(res.body.purchases[0].status).toBe("active");
   });
 });
 
@@ -367,9 +425,9 @@ describe("super admin plan controls", () => {
       item: "pro",
       priceCents: 1499_00,
     });
-    expect(
-      (data.expiresAt as Date).getTime() - (data.startsAt as Date).getTime(),
-    ).toBeGreaterThan(364 * 86_400_000);
+    // 12 months: to the end of the day before the same date next year.
+    expect(data.expiresAt).toEqual(planEnd(data.startsAt as Date, 12));
+    expect((data.expiresAt as Date).toISOString()).toMatch(/T23:59:59\.999Z$/);
     expect(recordActivity).toHaveBeenCalledWith(
       expect.objectContaining({ action: "plan_granted", detail: "Pro" }),
     );
@@ -455,7 +513,7 @@ describe("super admin plan controls", () => {
       }),
     );
     db.purchase.findMany.mockImplementation(async () => [
-      { ...ended, expiresAt: new Date(`${next}T12:00:00.000Z`) },
+      { ...ended, expiresAt: new Date(`${next}T23:59:59.999Z`) },
     ]);
     const res = await request(app)
       .post("/api/admin/accounts/u2/purchases/p1/end-date")
@@ -464,12 +522,12 @@ describe("super admin plan controls", () => {
     expect(res.status).toBe(200);
     expect(db.purchase.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { expiresAt: new Date(`${next}T12:00:00.000Z`), endedAt: null },
+        data: { expiresAt: new Date(`${next}T23:59:59.999Z`), endedAt: null },
       }),
     );
     expect(db.user.update).toHaveBeenCalledWith({
       where: { id: "u2" },
-      data: { plan: "pro", planExpiresAt: new Date(`${next}T12:00:00.000Z`) },
+      data: { plan: "pro", planExpiresAt: new Date(`${next}T23:59:59.999Z`) },
     });
     expect(recordActivity).toHaveBeenCalledWith(
       expect.objectContaining({

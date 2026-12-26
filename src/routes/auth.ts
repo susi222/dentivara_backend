@@ -163,7 +163,8 @@ authRouter.post("/register", async (req, res) => {
     return;
   }
 
-  const { firstName, lastName, email, phone, password } = parsed.data;
+  const { firstName, lastName, email, phone, password, marketingEmails } =
+    parsed.data;
   const prisma = getPrisma();
   const key = phoneKey(phone);
 
@@ -220,6 +221,7 @@ authRouter.post("/register", async (req, res) => {
     phoneKey: key,
     passwordHash: await hashPassword(password),
     termsVersion: TERMS_VERSION,
+    marketingEmails,
   });
   // Emailed in the background: Gmail can take several seconds, and the sign-up page shouldn't
   // wait for it. If it fails, the verification page can send a new code. (On Vercel, waitUntil

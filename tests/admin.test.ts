@@ -213,6 +213,15 @@ describe("GET /api/admin/stats", () => {
     signedInToday: 1,
     applying: 0,
     averageReadiness: 18,
+    plans: { free: 2, monthly: 0, yearly: 1, pro: 0, premium: 0 },
+    endingSoon: 1,
+    services: {
+      interview_prep: 0,
+      mock_interview: 2,
+      bench_prep: 0,
+      documents: 1,
+      caapid_filing: 0,
+    },
   };
 
   it("gives admins the figures across all applicants", async () => {

@@ -6,6 +6,10 @@ import {
 } from "./auth/email-verification.js";
 import { deleteExpiredResetTokens } from "./auth/password-reset.js";
 import { deleteExpiredPendingSignups } from "./auth/pending-signup.js";
+import {
+  sendPlanEndingEmails,
+  sendRenewalReminders,
+} from "./payments/reminders.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -51,7 +55,19 @@ export function startDailyCleanup() {
       },
       (error) => console.error("Clean-up failed", error),
     );
+  const remind = () =>
+    sendRenewalReminders()
+      .then(async (sent) => {
+        if (sent) console.log(`Sent ${sent} renewal reminder emails`);
+        const ending = await sendPlanEndingEmails();
+        if (ending) console.log(`Sent ${ending} "plan ends soon" emails`);
+      })
+      .catch((error) => console.error("Plan reminder emails failed", error));
   void run();
+  void remind();
   // unref: the timer alone never keeps the process running.
-  return setInterval(run, DAY_MS).unref();
+  return setInterval(() => {
+    void run();
+    void remind();
+  }, DAY_MS).unref();
 }

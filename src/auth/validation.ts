@@ -117,22 +117,33 @@ const PASSWORD_HAS_EMAIL = "Can't include your email address.";
 export const NAME_MAX = 50;
 
 /**
- * Names in English letters only (A-Z, no accents or other scripts), as the applicant writes them
- * on CAAPID and their exam registrations. Single spaces, hyphens, apostrophes and full stops are
- * allowed between the letters ("Mary-Jane", "O'Brien", "D’Souza", "J. R."). No digits, symbols,
- * emoji or HTML. Must start with a letter, which also keeps spreadsheet formulas (=, +, -, @)
- * out of the CSV export.
+ * One letter of a name: a Latin-alphabet letter, with or without accents ("José", "Núñez",
+ * "Müller", "Nguyễn"), plus at most one leftover accent mark. Other scripts (Cyrillic, Greek,
+ * Devanagari, ...) are refused, including look-alikes such as a Cyrillic "А" in "Аnna".
  */
-const NAME_PATTERN = /^[A-Za-z]+(?:(?:\. ?|[ '’-])[A-Za-z]+)*\.?$/;
+const NAME_LETTER = String.raw`(?:(?=\p{L})\p{Script=Latin}\p{M}?)`;
 
 /**
- * A first or last name: required, at most 50 characters, English letters and name punctuation
- * only. Spaces are tidied (trimmed, runs collapsed).
+ * Names in Latin letters (A-Z, accents allowed), as applicants write them on CAAPID and their exam
+ * registrations. Single spaces, hyphens, apostrophes and full stops are allowed between the
+ * letters ("Mary-Jane", "O'Brien", "D’Souza", "J. R."). No digits, symbols, emoji or HTML. Must
+ * start with a letter, which also keeps spreadsheet formulas (=, +, -, @) out of the CSV export.
+ * Names are normalised first (NFKC), so accents typed as separate marks and full-width letters
+ * count the same as ordinary ones.
+ */
+const NAME_PATTERN = new RegExp(
+  String.raw`^${NAME_LETTER}+(?:(?:\. ?|[ '’-])${NAME_LETTER}+)*\.?$`,
+  "u",
+);
+
+/**
+ * A first or last name: required, at most 50 characters, Latin letters (accents allowed) and
+ * name punctuation only. Spaces are tidied (trimmed, runs collapsed).
  */
 export const personName = (label: string) =>
   z
     .string()
-    .transform((value) => value.replace(/\s+/g, " ").trim())
+    .transform((value) => value.normalize("NFKC").replace(/\s+/g, " ").trim())
     .pipe(
       z
         .string()
@@ -141,7 +152,7 @@ export const personName = (label: string) =>
           error: `${label} must be ${NAME_MAX} characters or fewer.`,
         })
         .regex(NAME_PATTERN, {
-          error: "Use English letters only (A-Z, - ' . allowed).",
+          error: "Use letters only (accents and - ' . allowed).",
         }),
     );
 
@@ -163,6 +174,12 @@ export const registerSchema = z
       .string()
       .min(1, { error: "Please confirm your password." }),
     acceptTerms,
+    // The optional emails box (tips and updates): ticked on the form to start with; an unticked
+    // box sends nothing, which means off.
+    marketingEmails: z
+      .unknown()
+      .optional()
+      .transform((v) => v === true || v === "true"),
   })
   // Shown under "Confirm password". `when` makes it run even if other fields are still
   // invalid, so the mismatch appears in real time while the user types.

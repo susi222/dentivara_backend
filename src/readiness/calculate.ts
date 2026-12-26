@@ -3,14 +3,18 @@
  * percentage. Calculated from the profile (and, for one school, that school's requirements and
  * the application's steps) whenever it is shown; nothing here is stored.
  *
- * Steps follow the typical process and are weighted by effort:
- *   Preparation (65): DENTPIN and CAAPID account 5, board exam 20, TOEFL 10,
- *                     credential evaluation 10, documents 15 (resume 5, statement 5,
- *                     letters 5), CAAPID review 5
- *   Application (40): applied + fees 10, invite 5, interview prep 4, mock interview 4,
- *                     bench test prep 4, bench test mock 4, interview + bench test attended 9
- * A school marked as having no bench test leaves out the two bench steps. The decision
- * (accepted / waitlisted / rejected) is an outcome, reported alongside.
+ * Steps follow the typical process and are weighted by effort, so that each screen adds up to
+ * 100 and every step's weight is its real share of the score:
+ *   Overall readiness (100): DENTPIN and CAAPID account 10, board exam 30, TOEFL 15,
+ *                     credential evaluation 15, documents 20 (resume, statement and letters a
+ *                     third each), CAAPID review 10 (a quarter per section)
+ *   One school (100):  those requirements scaled to 60 (6, 18, 9, 9, 12, 6), plus the
+ *                     application (40): applied + fees 10, invite 5, interview prep 4, mock
+ *                     interview 4, bench test prep 4, bench test mock 4, interview + bench test
+ *                     attended 9
+ * A school marked as having no bench test leaves out the two bench steps (that school's total
+ * is then 92, still shown as a percentage). The decision (accepted / waitlisted / rejected) is
+ * an outcome, reported alongside.
  */
 import type {
   AppliedSchool,
@@ -99,6 +103,19 @@ const EXAM_PROGRESS: Record<string, string> = {
   scheduled: "Exam scheduled",
 };
 
+/** Each requirement's share of overall readiness (they add up to 100). */
+export const WEIGHTS = {
+  accounts: 10,
+  board: 30,
+  toefl: 15,
+  credential: 15,
+  documents: 20,
+  caapid: 10,
+} as const;
+
+/** For one school, the requirements count for this share of 100; the application for the rest. */
+export const SCHOOL_REQUIREMENTS_SHARE = 60;
+
 function step(
   key: string,
   label: string,
@@ -131,10 +148,10 @@ function accountsStep(p: ProfileInput): ReadinessStep {
     "accounts",
     "DENTPIN and CAAPID account",
     "preparation",
-    5,
+    WEIGHTS.accounts,
     state,
     note,
-    2.5 * have.length,
+    (WEIGHTS.accounts / 2) * have.length,
   );
 }
 
@@ -147,7 +164,7 @@ function boardStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
           "board",
           "Board exam (DAT)",
           "preparation",
-          20,
+          WEIGHTS.board,
           "done",
           "This school requires the DAT.",
         )
@@ -155,20 +172,27 @@ function boardStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
           "board",
           "Board exam (DAT)",
           "preparation",
-          20,
+          WEIGHTS.board,
           "todo",
           "This school requires the DAT; the iNBDE alone is not enough.",
         );
   }
   if (p.inbdeStatus === "done")
-    return step("board", label, "preparation", 20, "done", "iNBDE passed.");
+    return step(
+      "board",
+      label,
+      "preparation",
+      WEIGHTS.board,
+      "done",
+      "iNBDE passed.",
+    );
   if (p.nbdePassed) {
     return req && !req.acceptsNbde
       ? step(
           "board",
           label,
           "preparation",
-          20,
+          WEIGHTS.board,
           "not_met",
           "This school asks for the iNBDE; NBDE Part I and II may not be accepted.",
         )
@@ -176,7 +200,7 @@ function boardStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
           "board",
           label,
           "preparation",
-          20,
+          WEIGHTS.board,
           "done",
           "NBDE Part I and II passed.",
         );
@@ -186,7 +210,7 @@ function boardStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
     "board",
     label,
     "preparation",
-    20,
+    WEIGHTS.board,
     progress ? "in_progress" : "todo",
     progress ?? null,
   );
@@ -200,7 +224,7 @@ function toeflStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
       "toefl",
       label,
       "preparation",
-      10,
+      WEIGHTS.toefl,
       progress ? "in_progress" : "todo",
       progress ?? null,
     );
@@ -217,13 +241,20 @@ function toeflStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
       "toefl",
       label,
       "preparation",
-      10,
+      WEIGHTS.toefl,
       "in_progress",
       "Taken: add your score to count it.",
     );
   }
   if (!school)
-    return step("toefl", label, "preparation", 10, "done", `Taken (${yours}).`);
+    return step(
+      "toefl",
+      label,
+      "preparation",
+      WEIGHTS.toefl,
+      "done",
+      `Taken (${yours}).`,
+    );
 
   const req = toeflRequirement(school.toeflMinimum);
   if (!req.published) {
@@ -231,7 +262,7 @@ function toeflStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
       "toefl",
       label,
       "preparation",
-      10,
+      WEIGHTS.toefl,
       "done",
       "This school does not publish a TOEFL minimum; confirm with the school.",
     );
@@ -241,7 +272,7 @@ function toeflStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
       "toefl",
       label,
       "preparation",
-      10,
+      WEIGHTS.toefl,
       "done",
       "No fixed minimum published.",
     );
@@ -254,7 +285,7 @@ function toeflStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
           "toefl",
           label,
           "preparation",
-          10,
+          WEIGHTS.toefl,
           "done",
           `Your ${yours} is below this school's preferred ${theirs}; lower scores are considered.`,
         )
@@ -262,7 +293,7 @@ function toeflStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
           "toefl",
           label,
           "preparation",
-          10,
+          WEIGHTS.toefl,
           "not_met",
           `Your ${yours} is below this school's ${theirs} minimum.`,
         );
@@ -272,7 +303,7 @@ function toeflStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
           "toefl",
           label,
           "preparation",
-          10,
+          WEIGHTS.toefl,
           "done",
           `Your iBT ${p.toeflIbtScore} meets this school's ${req.minIbt} ${level}.`,
         )
@@ -284,7 +315,7 @@ function toeflStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
           "toefl",
           label,
           "preparation",
-          10,
+          WEIGHTS.toefl,
           "done",
           `Your band ${p.toeflBandScore} meets this school's ${req.minBand} ${level}.`,
         )
@@ -298,7 +329,7 @@ function toeflStep(p: ProfileInput, school: SchoolInput | null): ReadinessStep {
     "toefl",
     label,
     "preparation",
-    10,
+    WEIGHTS.toefl,
     "done",
     yours
       ? `This school's ${level} is ${minimum}; compare it with your ${yours}.`
@@ -338,7 +369,7 @@ function credentialStep(
         "credential",
         label,
         "preparation",
-        10,
+        WEIGHTS.credential,
         "done",
         `Completed: ${list(completed.map(describe))}.`,
       );
@@ -348,12 +379,12 @@ function credentialStep(
         "credential",
         label,
         "preparation",
-        10,
+        WEIGHTS.credential,
         "in_progress",
         `${list(inProgress.map((e) => e.name))} in progress.`,
       );
     }
-    return step("credential", label, "preparation", 10, "todo");
+    return step("credential", label, "preparation", WEIGHTS.credential, "todo");
   }
 
   const req = credentialRequirement(school.credentialEvaluation);
@@ -372,7 +403,7 @@ function credentialStep(
         "credential",
         label,
         "preparation",
-        10,
+        WEIGHTS.credential,
         "not_met",
         `Your U.S. GPA ${best} is below this school's ${req.minGpa} minimum.`,
       );
@@ -390,7 +421,7 @@ function credentialStep(
       "credential",
       label,
       "preparation",
-      10,
+      WEIGHTS.credential,
       "done",
       notes.join(" ") || `Completed: ${list(acceptedDone.map((e) => e.name))}.`,
     );
@@ -402,7 +433,7 @@ function credentialStep(
       "credential",
       label,
       "preparation",
-      10,
+      WEIGHTS.credential,
       "in_progress",
       `${list(acceptedStarted.map((e) => e.name))} in progress${only ? ` (this school accepts ${only} only)` : ""}.`,
     );
@@ -414,7 +445,7 @@ function credentialStep(
       "credential",
       label,
       "preparation",
-      10,
+      WEIGHTS.credential,
       "not_met",
       completed.length > 0
         ? `This school accepts ${only} only; yours is from ${list(completed.map((e) => e.name))}.`
@@ -425,7 +456,7 @@ function credentialStep(
     "credential",
     label,
     "preparation",
-    10,
+    WEIGHTS.credential,
     "todo",
     only ? `This school accepts ${only} only.` : null,
   );
@@ -445,22 +476,24 @@ function documentsStep(
     ? lettersRequired(school.lettersOfRecommendation)
     : DEFAULT_LETTERS;
   const letters = Math.min(p.lettersCount, needed);
-  const earned =
-    (p.resumeStatus === "reviewed" ? 5 : 0) +
-    (p.sopStatus === "reviewed" ? 5 : 0) +
-    (5 * letters) / needed;
+  // A third each for the resume, the statement and the letters (shared out per letter).
+  const parts =
+    (p.resumeStatus === "reviewed" ? 1 : 0) +
+    (p.sopStatus === "reviewed" ? 1 : 0) +
+    letters / needed;
+  const earned = (WEIGHTS.documents * parts) / 3;
   const started =
     p.resumeStatus !== "not_started" ||
     p.sopStatus !== "not_started" ||
     p.lettersCount > 0;
   const state: StepState =
-    earned >= 15 ? "done" : started ? "in_progress" : "todo";
+    parts >= 3 ? "done" : started ? "in_progress" : "todo";
   const note = `Resume ${DOC_LABEL[p.resumeStatus]} · Statement ${DOC_LABEL[p.sopStatus]} · Letters ${letters} of ${needed}`;
   return step(
     "documents",
     "Documents (resume, statement, letters)",
     "preparation",
-    15,
+    WEIGHTS.documents,
     state,
     note,
     earned,
@@ -490,10 +523,10 @@ function caapidStep(p: ProfileInput): ReadinessStep {
     "caapid",
     "Checked in your CAAPID application",
     "preparation",
-    5,
+    WEIGHTS.caapid,
     state,
     note,
-    (5 * checked.length) / CAAPID_SECTIONS.length,
+    (WEIGHTS.caapid * checked.length) / CAAPID_SECTIONS.length,
   );
 }
 
@@ -562,8 +595,14 @@ export function schoolReadiness(
   school: SchoolInput,
   application: ApplicationInput | null,
 ): Readiness {
+  const scale = SCHOOL_REQUIREMENTS_SHARE / 100;
   const steps = [
-    ...preparationSteps(profile, school),
+    // The requirements count for 60 of the school's 100.
+    ...preparationSteps(profile, school).map((s) => ({
+      ...s,
+      weight: s.weight * scale,
+      earned: s.earned * scale,
+    })),
     // A school without a bench test has no bench steps, and the last step is the interview.
     ...APPLICATION_STEPS.filter(
       ({ key }) =>

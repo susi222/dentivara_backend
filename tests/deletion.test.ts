@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   savedSchool: { deleteMany: vi.fn() },
   appliedSchool: { deleteMany: vi.fn() },
   interviewPrepProgress: { deleteMany: vi.fn() },
+  emailUnsubscribe: { updateMany: vi.fn() },
   auditLog: { deleteMany: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
   $transaction: vi.fn(),
 }));
@@ -71,7 +72,12 @@ describe("grace period", () => {
       where: { OR: [{ actorId: "u1" }, { actorEmail: email }] },
       data: { actorName: "Deleted user", actorEmail: null },
     });
-    expect(db.$transaction.mock.calls[0][0]).toHaveLength(7);
+    // Why they unsubscribed stays in the counts, without their own words.
+    expect(db.emailUnsubscribe.updateMany).toHaveBeenCalledWith({
+      where: { userId: "u1" },
+      data: { note: null },
+    });
+    expect(db.$transaction.mock.calls[0][0]).toHaveLength(8);
     // Logged without their name or email, and with no IP (no request).
     expect(db.auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({

@@ -19,6 +19,21 @@ describe("names", () => {
     ["St. John"],
     ["Li"],
     ["A"],
+    // Latin letters with accents, as many international applicants write their names.
+    ["José"],
+    ["Núñez"],
+    ["Zoë"],
+    ["Nguyễn Văn"],
+    ["Łukasz"],
+    ["Müller"],
+    ["Ørsted"],
+    ["Søren"],
+    ["Çelik"],
+    ["İbrahim"],
+    ["François-Xavier"],
+    ["D'Álvarez"],
+    // The accent typed as a separate mark ("e" + "́"), as some keyboards do.
+    ["Jose\u0301"],
   ])("accepts %s", (name) => {
     expect(firstName.safeParse(name).success).toBe(true);
   });
@@ -47,16 +62,7 @@ describe("names", () => {
     ["..."],
     ["   "],
     [""],
-    // English letters only: no accents and no other scripts.
-    ["José"],
-    ["Zoë"],
-    ["Nguyễn Văn"],
-    ["Łukasz"],
-    ["Müller"],
-    ["Ørsted"],
-    ["Søren"],
-    ["Çelik"],
-    ["İbrahim"],
+    // Latin letters only: no other scripts.
     ["Анна"],
     ["Σοφία"],
     ["محمد"],
@@ -73,6 +79,10 @@ describe("names", () => {
     ["Susmita सुष्मिता"],
     // Looks like "Anna", but the first letter is Cyrillic.
     ["\u0410nna"],
+    // An accent mark on its own, or piled up on one letter.
+    ["\u0301Jose"],
+    ["Jose\u0301\u0301\u0301"],
+    ["José123"],
   ])("rejects %s", (name) => {
     expect(firstName.safeParse(name).success).toBe(false);
   });
@@ -91,7 +101,7 @@ describe("names", () => {
 
   it("explains what is allowed", () => {
     expect(firstName.safeParse("<b>x</b>").error?.issues[0].message).toBe(
-      "Use English letters only (A-Z, - ' . allowed).",
+      "Use letters only (accents and - ' . allowed).",
     );
   });
 });

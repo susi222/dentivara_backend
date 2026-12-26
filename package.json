@@ -16,6 +16,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
     "admin:create": "tsx src/admin/cli.ts",
+    "reminders:test": "tsx src/payments/reminders-cli.ts",
     "db:test:prepare": "tsx src/testing/prepare-test-db.ts",
     "pipeline:load": "tsx prisma/seed.ts",
     "pipeline:check": "tsx src/pipeline/cli.ts check",
@@ -35,6 +36,7 @@
     "libphonenumber-js": "^1.13.19",
     "nodemailer": "^7.0.13",
     "pg": "^8.23.1",
+    "stripe": "^23.4.0",
     "tsx": "^4.23.15",
     "zod": "^4.6.7"
   },

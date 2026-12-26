@@ -42,6 +42,10 @@ export const userListQuery = z.object({
   applying: z.enum(["yes", "no"]).optional(),
   joined: z.enum(["7", "30", "90"]).optional(),
   status: z.enum(["active", "suspended", "closing"]).optional(),
+  // The plan in force now; "paid" is any paid plan.
+  plan: z
+    .enum(["free", "paid", "monthly", "yearly", "pro", "premium"])
+    .optional(),
   // Only this role (applicants or one kind of instructor); default: all of them.
   role: z.enum(PEOPLE_ROLES).optional(),
   sort: z.enum(USER_SORTS).optional(),
@@ -88,12 +92,39 @@ export function userWhere(
     ...(options.status === "closing" && {
       deletionRequestedAt: { not: null },
     }),
+    ...(options.plan && planWhere(options.plan, now)),
     ...(options.joined && {
       createdAt: {
         gte: new Date(now.getTime() - Number(options.joined) * DAY_MS),
       },
     }),
   };
+}
+
+/**
+ * Users on a plan now. Free includes paid plans that have run out. Wrapped in AND so it never
+ * replaces the search's OR.
+ */
+function planWhere(
+  plan: NonNullable<UserListOptions["plan"]>,
+  now: Date,
+): Prisma.UserWhereInput {
+  const running = { planExpiresAt: { gt: now } };
+  if (plan === "free") {
+    return {
+      AND: [
+        {
+          OR: [
+            { plan: "free" },
+            { planExpiresAt: null },
+            { planExpiresAt: { lte: now } },
+          ],
+        },
+      ],
+    };
+  }
+  if (plan === "paid") return { AND: [{ plan: { not: "free" }, ...running }] };
+  return { AND: [{ plan, ...running }] };
 }
 
 type Sortable = {

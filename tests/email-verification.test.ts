@@ -13,6 +13,7 @@ const db = vi.hoisted(() => ({
   session: { create: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() },
   appliedSchool: { deleteMany: vi.fn() },
   interviewPrepProgress: { deleteMany: vi.fn() },
+  emailUnsubscribe: { updateMany: vi.fn() },
   emailVerificationCode: {
     updateMany: vi.fn(),
     create: vi.fn(),

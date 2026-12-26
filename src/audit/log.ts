@@ -52,6 +52,19 @@ export const AUDIT_ACTIONS = [
   "plan_granted",
   "plan_ended",
   "plan_changed",
+  // An applicant paid online (detail: what and how much), or a card payment failed.
+  "payment_succeeded",
+  "payment_failed",
+  // A plan was cancelled (by the applicant or a super admin; detail: the plan and the refund),
+  // or a refund Stripe refused (a super admin follows up).
+  "plan_cancelled",
+  "refund_failed",
+  // An applicant switched the optional emails (tips and updates) on or off.
+  "email_preference_changed",
+  // The daily job emailed "your plan renews soon" or "your plan ends in 7 days" (detail: the
+  // plan and the date).
+  "renewal_reminder_sent",
+  "plan_ending_email_sent",
   // Asked for a password reset email ("Forgot password?"), or for a new sign-up code.
   "password_reset_requested",
   "verification_code_resent",

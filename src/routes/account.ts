@@ -6,12 +6,17 @@ import { recordActivity } from "../audit/log.js";
 import { verifyPassword } from "../auth/password.js";
 import { requireAuth, signedInUserId } from "../auth/require-auth.js";
 import { endSession } from "../auth/session.js";
+import {
+  saveUnsubscribeReason,
+  unsubscribe,
+  UNSUBSCRIBE_REASONS,
+} from "../email/unsubscribe.js";
 import { getPrisma } from "../db.js";
 import { TERMS_VERSION } from "../legal/terms.js";
 
 /**
- * The signed-in applicant's own account: download their data, agree to updated terms, or
- * delete the account.
+ * The signed-in applicant's own account: download their data, agree to updated terms, choose
+ * the optional emails, or delete the account.
  */
 export const accountRouter = Router();
 
@@ -19,6 +24,89 @@ accountRouter.use(requireAuth);
 
 const STAFF_ONLY =
   "Admin accounts can't be deleted here. Ask a super admin to remove it.";
+
+/**
+ * GET /api/account/emails - the optional emails choice (tips and updates). Account and payment
+ * emails are always sent. 200 { marketingEmails } | 401 | 404
+ */
+accountRouter.get("/emails", async (_req, res) => {
+  const user = await getPrisma().user.findUnique({
+    where: { id: signedInUserId(res) },
+    select: { marketingEmails: true },
+  });
+  if (!user) {
+    res.status(404).json({ error: "Account not found." });
+    return;
+  }
+  res.json(user);
+});
+
+const emailsBody = z.object({ marketingEmails: z.boolean() }).strict();
+
+/**
+ * PUT /api/account/emails { marketingEmails } - switches the optional emails on or off. Off
+ * also records it, so the reason asked next can be saved.
+ * 200 { marketingEmails, unsubscribeId? } | 400 | 401
+ */
+accountRouter.put("/emails", async (req, res) => {
+  const parsed = emailsBody.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res
+      .status(400)
+      .json({ error: "Say whether to send them (true or false)." });
+    return;
+  }
+  const { marketingEmails } = parsed.data;
+  const userId = signedInUserId(res);
+  let unsubscribeId: string | undefined;
+  if (marketingEmails) {
+    await getPrisma().user.update({
+      where: { id: userId },
+      data: { marketingEmails, marketingEmailsAt: new Date() },
+    });
+  } else {
+    unsubscribeId = (await unsubscribe(userId, "profile")).id;
+  }
+  await recordActivity({
+    action: "email_preference_changed",
+    req,
+    actor: res.locals.user,
+    detail: marketingEmails ? "Tips and updates on" : "Tips and updates off",
+  });
+  res.json({ marketingEmails, unsubscribeId });
+});
+
+const reasonBody = z
+  .object({
+    unsubscribeId: z.string().min(1).max(40),
+    reason: z.enum(UNSUBSCRIBE_REASONS),
+    note: z.string().max(500).optional(),
+  })
+  .strict();
+
+/**
+ * POST /api/account/emails/reason { unsubscribeId, reason, note? } - why they turned the
+ * emails off (optional). 200 { saved: true } | 400 | 401 | 404
+ */
+accountRouter.post("/emails/reason", async (req, res) => {
+  const parsed = reasonBody.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: "Pick a reason (and keep the note short)." });
+    return;
+  }
+  const { unsubscribeId, reason, note } = parsed.data;
+  const saved = await saveUnsubscribeReason(
+    signedInUserId(res),
+    unsubscribeId,
+    reason,
+    note ?? null,
+  );
+  if (!saved) {
+    res.status(404).json({ error: "That wasn't found." });
+    return;
+  }
+  res.json({ saved: true });
+});
 
 /**
  * GET /api/account/export - everything stored about the signed-in user, as a JSON download.

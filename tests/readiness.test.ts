@@ -183,11 +183,15 @@ describe("preparation readiness (profile)", () => {
     expect(done.nextStep).toBeNull();
   });
 
-  it("weights steps by effort: the board exam alone is almost a third of preparation", () => {
+  it("weights steps by effort, out of 100: the board exam alone is 30", () => {
     expect(
       preparationReadiness({ ...blank, inbdeStatus: "done" }).percent,
-    ).toBe(31); // 20 of 65
-    expect(preparationReadiness({ ...blank, ...allCaapid }).percent).toBe(8); // 5 of 65
+    ).toBe(30);
+    expect(preparationReadiness({ ...blank, ...allCaapid }).percent).toBe(10);
+    // Every step's weight is its real share, so they add up to 100.
+    expect(
+      preparationReadiness(blank).steps.reduce((sum, s) => sum + s.weight, 0),
+    ).toBe(100);
   });
 
   it("starts with getting a DENTPIN and a CAAPID account, half the step each", () => {
@@ -200,12 +204,12 @@ describe("preparation readiness (profile)", () => {
     });
     expect(first({ ...blank, dentpinObtained: true })).toMatchObject({
       state: "in_progress",
-      earned: 2.5,
+      earned: 5,
       note: "DENTPIN done · Still to do: create your CAAPID account.",
     });
     expect(
       first({ ...blank, dentpinObtained: true, caapidAccountCreated: true }),
-    ).toMatchObject({ state: "done", earned: 5 });
+    ).toMatchObject({ state: "done", earned: 10 });
     expect(
       preparationReadiness({
         ...blank,
@@ -224,7 +228,7 @@ describe("preparation readiness (profile)", () => {
     });
     const docs = r.steps.find((s) => s.key === "documents")!;
     expect(docs.state).toBe("in_progress");
-    expect(docs.earned).toBeCloseTo(5 + 5 / 3);
+    expect(docs.earned).toBeCloseTo(20 / 3 + 20 / 9); // resume + 1 of 3 letters
     expect(docs.note).toBe(
       "Resume reviewed · Statement not started · Letters 1 of 3",
     );
@@ -244,8 +248,12 @@ describe("preparation readiness (profile)", () => {
 });
 
 describe("readiness for one school", () => {
-  it("adds the application steps, which make up the last 40 of 105 points", () => {
-    expect(schoolReadiness(prepared, school, noApplication).percent).toBe(62); // 65 of 105
+  it("counts the requirements as 60 and the application steps as 40 of 100", () => {
+    expect(schoolReadiness(prepared, school, noApplication).percent).toBe(60);
+    const weights = schoolReadiness(prepared, school, noApplication).steps.map(
+      (s) => s.weight,
+    );
+    expect(weights).toEqual([6, 18, 9, 9, 12, 6, 10, 5, 4, 4, 4, 4, 9]);
     expect(schoolReadiness(prepared, school, noApplication).nextStep).toBe(
       "Applied in CAAPID + fees paid",
     );
@@ -286,7 +294,7 @@ describe("readiness for one school", () => {
     );
     expect(step).toMatchObject({
       state: "done",
-      earned: 10,
+      earned: 9,
       note: "Your band 4.5 is below this school's preferred 5; lower scores are considered.",
     });
   });
@@ -322,7 +330,7 @@ describe("readiness for one school", () => {
     const strict = { ...school, toeflMinimum: "100 iBT; No waiver" };
     const r = schoolReadiness(prepared, strict, null);
     expect(stepOf(r, "toefl")).toMatchObject({ state: "not_met", earned: 0 });
-    expect(r.percent).toBe(52); // 55 of 105
+    expect(r.percent).toBe(51); // 100 - 9 (TOEFL) - 40 (application)
   });
 
   it("counts a taken TOEFL only once a score is entered", () => {
@@ -337,7 +345,7 @@ describe("readiness for one school", () => {
         note: "Taken: add your score to count it.",
       });
     }
-    expect(preparationReadiness(noScore).percent).toBe(85); // 55 of 65
+    expect(preparationReadiness(noScore).percent).toBe(85); // 100 - TOEFL 15
   });
 
   it("counts a taken TOEFL only once a score is entered", () => {
@@ -352,7 +360,7 @@ describe("readiness for one school", () => {
         note: "Taken: add your score to count it.",
       });
     }
-    expect(preparationReadiness(noScore).percent).toBe(85); // 55 of 65
+    expect(preparationReadiness(noScore).percent).toBe(85); // 100 - TOEFL 15
   });
 
   it("does not count a WES evaluation at a school that accepts ECE only", () => {
@@ -443,7 +451,7 @@ describe("readiness for one school", () => {
     )!;
     expect(step).toMatchObject({
       state: "in_progress",
-      earned: 2.5,
+      earned: 5,
       note: "Checked: Board exams, TOEFL · Still to check: Credential evaluation, Documents",
     });
     expect(
@@ -489,6 +497,6 @@ describe("readiness for one school", () => {
       schoolReadiness({ ...prepared, lettersCount: 2 }, two, null),
       "documents",
     );
-    expect(docs).toMatchObject({ state: "done", earned: 15 });
+    expect(docs).toMatchObject({ state: "done", earned: 12 }); // 20, scaled to 60
   });
 });
