@@ -32,6 +32,10 @@ export const SERVICE_VALID_MONTHS = 1;
 /** Stripe's payment page closes after this long (Stripe's shortest is 30 minutes). */
 const CHECKOUT_MINUTES = 31;
 
+/** Stripe shows this by its Pay button (custom_text.submit, at most 1,200 characters). */
+export const CHECKOUT_NOTE =
+  "After you press Pay, please wait: don't close this page or press Back. You'll be taken back to DentiVara when your payment is done.";
+
 export { CheckoutError, renewalInterval, RENEWS_BY_DEFAULT } from "./common.js";
 
 /**
@@ -217,6 +221,8 @@ export async function startCheckout(
         expires_at: Math.floor(now.getTime() / 1000) + CHECKOUT_MINUTES * 60,
         success_url: `${env.APP_URL}/plan?order=${order.id}&paid=1`,
         cancel_url: `${env.APP_URL}/plan?order=${order.id}&cancelled=1`,
+        // Shown by Stripe next to its Pay button: stay put until DentiVara opens again.
+        custom_text: { submit: { message: CHECKOUT_NOTE } },
       },
       { idempotencyKey: `checkout-${order.id}` },
     );

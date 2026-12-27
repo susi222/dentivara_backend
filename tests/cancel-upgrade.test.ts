@@ -46,9 +46,11 @@ const stripeApi = vi.hoisted(() => ({
   refunds: { create: vi.fn() },
   invoicePayments: { list: vi.fn() },
 }));
+// Online payments are on unless a test switches them off.
+const stripeOn = vi.hoisted(() => ({ value: true }));
 vi.mock("../src/payments/stripe", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/payments/stripe")>()),
-  getStripe: () => stripeApi,
+  getStripe: () => (stripeOn.value ? stripeApi : null),
 }));
 
 vi.mock("../src/auth/session", async (importOriginal) => ({
@@ -115,6 +117,7 @@ const row = (
 
 beforeEach(() => {
   vi.clearAllMocks();
+  stripeOn.value = true;
   vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
   vi.mocked(getSessionUser).mockResolvedValue({
     termsUpToDate: true,
@@ -517,5 +520,124 @@ describe("the optional emails choice", () => {
       where: { id: "u1" },
       data: { marketingEmails: true, marketingEmailsAt: NOW },
     });
+  });
+});
+
+describe("cancelling: the other cases, start to finish", () => {
+  beforeEach(() => {
+    db.purchase.updateMany.mockResolvedValue({ count: 1 });
+    db.refund.create.mockResolvedValue({ id: "rf1", orderId: "ord1" });
+    db.order.findUniqueOrThrow.mockResolvedValue({
+      stripePaymentIntentId: "pi_1",
+      stripeInvoiceId: null,
+    });
+    stripeApi.refunds.create.mockResolvedValue({
+      id: "re_1",
+      status: "succeeded",
+    });
+  });
+  const cancel = (expectedRefundCents: number) =>
+    request(app)
+      .post("/api/payments/cancel")
+      .set("Cookie", cookie)
+      .send({ expectedRefundCents });
+
+  it("within 7 days: the full price back, and the plan ends at once", async () => {
+    db.purchase.findMany.mockResolvedValue([
+      row("yearly", "2027-01-07T09:00:00Z", "2028-01-06T23:59:59.999Z"),
+    ]);
+    const res = await cancel(200_00);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      refundCents: 200_00,
+      fullRefund: true,
+      refundStatus: "succeeded",
+      endsAt: NOW.toISOString(),
+    });
+    expect(db.purchase.updateMany).toHaveBeenCalledWith({
+      where: { id: "p1", cancelledAt: null },
+      data: { cancelledAt: NOW, endedAt: NOW },
+    });
+    expect(stripeApi.refunds.create).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 200_00 }),
+      { idempotencyKey: "refund-rf1" },
+    );
+  });
+
+  it("a plan given by an admin: cancelled, but no money is sent", async () => {
+    db.purchase.findMany.mockResolvedValue([
+      row("yearly", "2026-10-20T09:00:00Z", "2027-10-19T23:59:59.999Z", {
+        source: "admin",
+        orderId: null,
+      }),
+    ]);
+    const res = await cancel(0);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ refundCents: 0, refundStatus: null });
+    expect(db.refund.create).not.toHaveBeenCalled();
+    expect(stripeApi.refunds.create).not.toHaveBeenCalled();
+  });
+
+  it("no paid plan: nothing to cancel", async () => {
+    db.purchase.findMany.mockResolvedValue([]);
+    const res = await cancel(0);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("no_plan");
+  });
+
+  it("pressed twice at once: the second one changes nothing", async () => {
+    db.purchase.findMany.mockResolvedValue([
+      row("yearly", "2026-10-20T09:00:00Z", "2027-10-19T23:59:59.999Z"),
+    ]);
+    db.purchase.updateMany.mockResolvedValue({ count: 0 });
+    const res = await cancel(140_00);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("already_cancelled");
+    expect(db.refund.create).not.toHaveBeenCalled();
+    expect(stripeApi.refunds.create).not.toHaveBeenCalled();
+  });
+
+  it("online payments switched off: a refund can't be sent, so nothing changes", async () => {
+    stripeOn.value = false;
+    db.purchase.findMany.mockResolvedValue([
+      row("yearly", "2026-10-20T09:00:00Z", "2027-10-19T23:59:59.999Z"),
+    ]);
+    const res = await cancel(140_00);
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe("payments_off");
+    expect(db.purchase.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a refund Stripe is still sending shows as on its way", async () => {
+    db.purchase.findMany.mockResolvedValue([
+      row("yearly", "2026-10-20T09:00:00Z", "2027-10-19T23:59:59.999Z"),
+    ]);
+    stripeApi.refunds.create.mockResolvedValue({
+      id: "re_2",
+      status: "pending",
+    });
+    const res = await cancel(140_00);
+    expect(res.body.refundStatus).toBe("pending");
+    expect(db.refund.update).toHaveBeenCalledWith({
+      where: { id: "rf1" },
+      data: { stripeRefundId: "re_2", status: "pending" },
+    });
+  });
+});
+
+describe("upgrading a cancelled plan", () => {
+  it("gets no credit: its unused months were already refunded", async () => {
+    db.purchase.findMany.mockResolvedValue([
+      row("yearly", "2026-09-20T09:00:00Z", "2027-01-19T23:59:59.999Z", {
+        cancelledAt: new Date("2027-01-05T00:00:00Z"),
+      }),
+    ]);
+    db.subscription.findFirst.mockResolvedValue(null);
+    const res = await request(app).get("/api/plan").set("Cookie", cookie);
+    expect(res.body.cancelled).toBe(true);
+    expect(res.body.upgrades).toEqual([
+      { plan: "pro", creditCents: 0, priceCents: 1499_00 },
+      { plan: "premium", creditCents: 0, priceCents: 2799_00 },
+    ]);
   });
 });

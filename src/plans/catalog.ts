@@ -26,7 +26,7 @@ export const PAID_PLANS = Object.keys(PLANS) as PaidPlan[];
 
 /** Single services anyone can buy on their own (no expiry). */
 export const SERVICES = {
-  interview_prep: { name: "Interview prep (90 min)", priceCents: 100_00 },
+  interview_prep: { name: "Interview prep (90 min)", priceCents: 200_00 },
   mock_interview: {
     name: "Mock interview and review (90 min)",
     priceCents: 200_00,

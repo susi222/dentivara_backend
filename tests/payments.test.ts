@@ -267,6 +267,10 @@ describe("POST /api/payments/checkout", () => {
         { quantity: 1, price_data: { currency: "usd", unit_amount: 20_000 } },
       ],
     });
+    // Stripe's page asks them to wait there until DentiVara opens again.
+    expect(params.custom_text.submit.message).toMatch(
+      /don't close this page or press Back/,
+    );
     // Stripe's page closes after 31 minutes.
     expect(params.expires_at).toBe(NOW.getTime() / 1000 + 31 * 60);
     expect(options).toEqual({ idempotencyKey: "checkout-ord1" });
