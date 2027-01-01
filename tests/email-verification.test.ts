@@ -39,6 +39,7 @@ const db = vi.hoisted(() => ({
     deleteMany: vi.fn(),
   },
   $transaction: vi.fn(),
+  $executeRaw: vi.fn(),
 }));
 vi.mock("../src/db", () => ({ getPrisma: () => db }));
 const sendEmail = vi.hoisted(() => vi.fn());
@@ -107,7 +108,9 @@ beforeEach(() => {
   db.user.findUnique.mockResolvedValue(null);
   db.user.create.mockResolvedValue(row);
   db.savedSchool.findMany.mockResolvedValue([]);
-  db.$transaction.mockImplementation((ops: unknown[]) => Promise.all(ops));
+  db.$transaction.mockImplementation((arg: unknown) =>
+    typeof arg === "function" ? arg(db) : Promise.all(arg as unknown[]),
+  );
   db.emailVerificationCode.updateMany.mockResolvedValue({ count: 1 });
   db.emailVerificationCode.count.mockResolvedValue(0);
   sendEmail.mockResolvedValue(undefined);

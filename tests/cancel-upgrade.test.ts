@@ -24,6 +24,8 @@ const db = vi.hoisted(() => ({
     upsert: vi.fn(),
   },
   order: {
+    // Payment pages opened lately (the checkout limit): none.
+    count: vi.fn().mockResolvedValue(0),
     findMany: vi.fn(),
     findUnique: vi.fn(),
     findUniqueOrThrow: vi.fn(),
@@ -34,6 +36,7 @@ const db = vi.hoisted(() => ({
   refund: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   paymentAttempt: { createMany: vi.fn() },
   $transaction: vi.fn(),
+  $executeRaw: vi.fn(),
 }));
 vi.mock("../src/db", () => ({ getPrisma: () => db }));
 
@@ -639,5 +642,186 @@ describe("upgrading a cancelled plan", () => {
       { plan: "pro", creditCents: 0, priceCents: 1499_00 },
       { plan: "premium", creditCents: 0, priceCents: 2799_00 },
     ]);
+  });
+});
+
+// QA plans report (Dec 2026), PL-02: Pro was bought for $1,499 and upgraded to Premium for
+// $1,300 the same week. Cancelling Premium gave back only $1,300 while saying "the full price is
+// refunded": the $1,499 paid for Pro was lost. An upgraded plan is worth what was paid for it plus
+// the credit its old plan gave, and the refund goes back to each payment, at most what it charged.
+describe("cancelling a plan that was upgraded", () => {
+  const upgraded = (startsAt: string) => [
+    row("premium", startsAt, "2028-01-08T23:59:59.999Z", {
+      id: "p1",
+      priceCents: 1300_00,
+      orderId: "ord1",
+      order: { upgradeFromId: "p0", creditCents: 1499_00 },
+    }),
+    row("pro", "2027-01-08T09:00:00Z", "2028-01-07T23:59:59.999Z", {
+      id: "p0",
+      orderId: "ord0",
+      endedAt: new Date(startsAt),
+      order: { upgradeFromId: null, creditCents: 0 },
+    }),
+  ];
+  beforeEach(() => {
+    db.purchase.updateMany.mockResolvedValue({ count: 1 });
+    db.refund.create.mockImplementation(
+      async ({ data }: { data: { orderId: string } }) => ({
+        id: data.orderId === "ord1" ? "rf1" : "rf0",
+      }),
+    );
+    db.order.findUniqueOrThrow.mockImplementation(
+      async ({ where }: { where: { id: string } }) => ({
+        stripePaymentIntentId: where.id === "ord1" ? "pi_1" : "pi_0",
+        stripeInvoiceId: null,
+      }),
+    );
+    stripeApi.refunds.create.mockResolvedValue({
+      id: "re",
+      status: "succeeded",
+    });
+    db.subscription.findFirst.mockResolvedValue(null);
+  });
+
+  it("within 7 days: both payments come back in full ($1,300 + $1,499)", async () => {
+    db.purchase.findMany.mockResolvedValue(upgraded("2027-01-09T09:00:00Z"));
+    const plan = await request(app).get("/api/plan").set("Cookie", cookie);
+    expect(plan.body.cancel).toMatchObject({
+      refundCents: 2799_00,
+      fullRefund: true,
+    });
+
+    const res = await request(app)
+      .post("/api/payments/cancel")
+      .set("Cookie", cookie)
+      .send({ expectedRefundCents: 2799_00 });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      plan: "premium",
+      refundCents: 2799_00,
+      fullRefund: true,
+      refundStatus: "succeeded",
+    });
+    expect(db.refund.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          orderId: "ord1",
+          purchaseId: "p1",
+          amountCents: 1300_00,
+        }),
+      }),
+    );
+    expect(db.refund.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          orderId: "ord0",
+          purchaseId: "p0",
+          amountCents: 1499_00,
+        }),
+      }),
+    );
+    expect(stripeApi.refunds.create).toHaveBeenCalledWith(
+      expect.objectContaining({ payment_intent: "pi_1", amount: 1300_00 }),
+      { idempotencyKey: "refund-rf1" },
+    );
+    expect(stripeApi.refunds.create).toHaveBeenCalledWith(
+      expect.objectContaining({ payment_intent: "pi_0", amount: 1499_00 }),
+      { idempotencyKey: "refund-rf0" },
+    );
+  });
+
+  it("after 7 days: the months started are counted at Premium's price, the rest of both payments comes back", async () => {
+    // Started Nov 20: the 2nd month has started by Jan 10 (Dec 20 - Jan 19).
+    db.purchase.findMany.mockResolvedValue(upgraded("2026-11-20T09:00:00Z"));
+    const res = await request(app).get("/api/plan").set("Cookie", cookie);
+    // $2,799 - 2 x $233.25 = $2,332.50: $1,300 from the upgrade, $1,032.50 from Pro.
+    expect(res.body.cancel).toMatchObject({
+      refundCents: 2332_50,
+      fullRefund: false,
+    });
+  });
+
+  it("gives the next upgrade credit for both payments too", async () => {
+    // Yearly -> Pro within its first week: Pro is worth its full $1,499, not the $1,299 paid.
+    db.user.findUnique.mockResolvedValue({
+      plan: "pro",
+      planExpiresAt: new Date("2028-01-08T23:59:59.999Z"),
+    });
+    db.purchase.findMany.mockResolvedValue([
+      row("pro", "2027-01-09T09:00:00Z", "2028-01-08T23:59:59.999Z", {
+        priceCents: 1299_00,
+        order: { upgradeFromId: "p0", creditCents: 200_00 },
+      }),
+    ]);
+    const res = await request(app).get("/api/plan").set("Cookie", cookie);
+    expect(res.body.upgrades).toEqual([
+      { plan: "premium", creditCents: 1499_00, priceCents: 1300_00 },
+    ]);
+  });
+});
+
+// QA plans report (Dec 2026), PL-01: two payment pages opened at the same moment were both paid,
+// giving two "active" Pro plans for one year of Pro. A plan paid while another is running gives
+// nothing, and the whole payment goes back to the card.
+describe("a second plan paid while one is already running", () => {
+  it("gives nothing and refunds the payment in full", async () => {
+    db.order.findUnique.mockResolvedValue({
+      id: "ord2",
+      userId: "u1",
+      status: "pending",
+      totalCents: 1499_00,
+      currency: "usd",
+      testMode: true,
+      upgradeFromId: null,
+      items: [{ item: "pro", name: "Pro", priceCents: 1499_00 }],
+    });
+    db.purchase.findMany.mockResolvedValue([
+      row("pro", "2027-01-10T09:59:00Z", "2028-01-09T23:59:59.999Z"),
+    ]);
+    db.order.updateMany.mockResolvedValue({ count: 1 });
+    db.refund.create.mockResolvedValue({ id: "rf9" });
+    db.order.findUniqueOrThrow.mockResolvedValue({
+      stripePaymentIntentId: "pi_2",
+      stripeInvoiceId: null,
+    });
+    stripeApi.paymentIntents.retrieve.mockResolvedValue({
+      latest_charge: null,
+    });
+    stripeApi.refunds.create.mockResolvedValue({
+      id: "re_9",
+      status: "succeeded",
+    });
+
+    const result = await fulfilCheckout(
+      {
+        id: "cs_2",
+        metadata: { orderId: "ord2" },
+        payment_status: "paid",
+        amount_total: 1499_00,
+        currency: "usd",
+        payment_intent: "pi_2",
+        customer: "cus_1",
+      } as never,
+      NOW,
+    );
+    expect(result.result).toBe("review");
+    expect(db.order.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "ord2", status: { in: ["pending", "expired"] } },
+        data: expect.objectContaining({ status: "review" }),
+      }),
+    );
+    expect(db.purchase.createMany).not.toHaveBeenCalled();
+    expect(stripeApi.refunds.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payment_intent: "pi_2",
+        amount: 1499_00,
+        reason: "duplicate",
+      }),
+      { idempotencyKey: "refund-rf9" },
+    );
+    // Payments for one user's plans are checked one at a time.
+    expect(db.$executeRaw.mock.calls[0]!.slice(1)).toEqual(["plan:u1"]);
   });
 });

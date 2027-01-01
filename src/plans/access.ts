@@ -41,6 +41,23 @@ export const PAID_PROFILE_FIELDS: readonly string[] = [
   "caapidDocuments",
 ];
 
+/**
+ * True when every paid field sent is being cleared: a status back to "not_started", a score or
+ * GPA emptied, letters to 0, a CAAPID tick removed. Free can do that, so an account that drops
+ * to Free can still take back what it entered while paid (QA Super Admin SP-03); it can't add.
+ */
+export function clearsPaidFieldsOnly(data: Record<string, unknown>): boolean {
+  return Object.entries(data)
+    .filter(([key]) => PAID_PROFILE_FIELDS.includes(key))
+    .every(
+      ([, value]) =>
+        value === null ||
+        value === "not_started" ||
+        value === 0 ||
+        value === false,
+    );
+}
+
 /** The plan in use: a plan past its end date counts as Free. */
 export function effectivePlan(
   plan: Plan,
@@ -70,35 +87,6 @@ export function upgradeRequired(
 /** Said when Free opens a school outside its 5. */
 export const LOCKED_SCHOOL =
   "This school is part of the paid plans. Upgrade to see its full details.";
-
-/**
- * Whether Free may add this school to a list that already holds `count` schools (`has`: it is
- * already there, so adding again changes nothing). Answers 402 and returns false when not.
- */
-export async function freeCanAdd(
-  res: Response,
-  slug: string,
-  {
-    count,
-    has,
-    limit,
-    what,
-  }: { count: number; has: boolean; limit: number; what: string },
-): Promise<boolean> {
-  if (has) return true;
-  if (!(await freeSchoolSlugs()).has(slug)) {
-    upgradeRequired(res, LOCKED_SCHOOL);
-    return false;
-  }
-  if (count >= limit) {
-    upgradeRequired(
-      res,
-      `The Free plan can ${what} up to ${limit} schools. Upgrade to add more.`,
-    );
-    return false;
-  }
-  return true;
-}
 
 /** Slugs of the schools Free sees in full: the first FREE_LIMITS.schools by name. */
 export async function freeSchoolSlugs(): Promise<Set<string>> {

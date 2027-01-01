@@ -13,6 +13,7 @@ import {
 } from "./catalog.js";
 import {
   cancelQuote,
+  type CancelQuote,
   UPGRADES,
   upgradeCreditCents,
   upgradePriceCents,
@@ -47,6 +48,10 @@ const purchaseSelect = {
   source: true,
   orderId: true,
   createdAt: true,
+  // An upgrade: the plan it replaced, and the credit that plan gave.
+  order: { select: { upgradeFromId: true, creditCents: true } },
+  // Money given back for it (a cancelled plan; an upgrade's refund is split over its payments).
+  refunds: { select: { amountCents: true, status: true, createdAt: true } },
 } as const;
 
 type PurchaseRow = {
@@ -60,13 +65,49 @@ type PurchaseRow = {
   source: string;
   orderId: string | null;
   createdAt: Date;
+  order?: { upgradeFromId: string | null; creditCents: number } | null;
+  refunds?: { amountCents: number; status: string; createdAt: Date }[];
 };
+
+/**
+ * A purchase's refunds as one line for Purchase history: the total, when, and how far it got
+ * (failed if any failed, done once all are done, otherwise on its way). Null when none. Before,
+ * a refunded plan showed only "Ended early" (QA Payments PY-04).
+ */
+export function refundSummary(refunds: PurchaseRow["refunds"]) {
+  if (!refunds?.length) return null;
+  const status = refunds.some((r) => r.status === "failed")
+    ? ("failed" as const)
+    : refunds.every((r) => r.status === "succeeded")
+      ? ("succeeded" as const)
+      : ("pending" as const);
+  return {
+    amountCents: refunds.reduce((sum, r) => sum + r.amountCents, 0),
+    status,
+    createdAt: new Date(Math.max(...refunds.map((r) => r.createdAt.getTime()))),
+  };
+}
+
+/**
+ * What a plan is worth for a refund or an upgrade credit: what was paid for it, plus, for an
+ * upgrade, the credit the replaced plan gave (that money was paid too, for the earlier plan).
+ * Without the credit, cancelling Pro -> Premium within 7 days gave back only the $1,300 paid
+ * for the upgrade, and the $1,499 paid for Pro was lost (QA plans report, Dec 2026).
+ */
+function planValueCents(row: PurchaseRow): number {
+  const credit = row.order?.creditCents ?? 0;
+  if (!credit || !isPaidPlan(row.item)) return row.priceCents;
+  return Math.min(
+    row.priceCents + credit,
+    Math.max(PLANS[row.item].priceCents, row.priceCents),
+  );
+}
 
 /** A running plan's purchase, for working out a refund or an upgrade credit. */
 export function asPlanPurchase(row: PurchaseRow): PlanPurchase {
   return {
     item: row.item as PaidPlan,
-    priceCents: row.priceCents,
+    priceCents: planValueCents(row),
     startsAt: row.startsAt,
     expiresAt: row.expiresAt!,
     paidOnline: row.source === "stripe" && row.orderId !== null,
@@ -84,8 +125,11 @@ function toPurchase(row: PurchaseRow, now: Date, renewing = new Set<string>()) {
     !row.endedAt &&
     row.startsAt.getTime() <= now.getTime() &&
     (row.expiresAt?.getTime() ?? 0) + grace > now.getTime();
+  const { order: _order, refunds, ...shown } = row;
+  void _order;
   return {
-    ...row,
+    ...shown,
+    refund: refundSummary(refunds),
     name: catalogItem(row.item)?.name ?? row.item,
     kind: isPaidPlan(row.item) ? ("plan" as const) : ("service" as const),
     status: !isPaidPlan(row.item)
@@ -179,6 +223,70 @@ export async function syncPlan(
   });
 }
 
+/** Where a plan's refund comes from: one payment's purchase and how much goes back to it. */
+export type RefundPart = {
+  purchaseId: string;
+  orderId: string;
+  amountCents: number;
+};
+
+/**
+ * Splits a plan's refund across the payments that paid for it: first the plan's own payment,
+ * then, for an upgrade, the payment for the plan it replaced (and so on back), each at most
+ * what it charged. A card can't get back more than it paid, and a plan given by an admin
+ * (paid offline) has no card: what can't be sent back online is left out of the refund.
+ */
+export function refundParts(
+  row: PurchaseRow,
+  rows: PurchaseRow[],
+  refundCents: number,
+): RefundPart[] {
+  const parts: RefundPart[] = [];
+  let left = refundCents;
+  let link: PurchaseRow | undefined = row;
+  const seen = new Set<string>();
+  while (link && left > 0 && !seen.has(link.id)) {
+    seen.add(link.id);
+    if (link.source === "stripe" && link.orderId && link.priceCents > 0) {
+      const amountCents = Math.min(left, link.priceCents);
+      parts.push({ purchaseId: link.id, orderId: link.orderId, amountCents });
+      left -= amountCents;
+    }
+    const from: string | null | undefined = link.order?.upgradeFromId;
+    link = from ? rows.find((r) => r.id === from) : undefined;
+  }
+  return parts;
+}
+
+/**
+ * What cancelling the plan in use (`row`) gives back, with the refund limited to what can go
+ * back to the cards that paid (see refundParts).
+ */
+export function planCancelQuote(
+  row: PurchaseRow,
+  rows: PurchaseRow[],
+  now: Date,
+): CancelQuote & { parts: RefundPart[] } {
+  const quote = cancelQuote(asPlanPurchase(row), now);
+  const parts = refundParts(row, rows, quote.refundCents);
+  return {
+    ...quote,
+    refundCents: parts.reduce((sum, part) => sum + part.amountCents, 0),
+    parts,
+  };
+}
+
+/** The user's plan in use, every purchase (for an upgrade's earlier payments), and its cancel quote. */
+export async function cancelSummary(userId: string, now: Date) {
+  const prisma = getPrisma();
+  const [rows, renewing] = await Promise.all([
+    prisma.purchase.findMany({ where: { userId }, select: purchaseSelect }),
+    renewingPlans(userId, prisma),
+  ]);
+  const row = bestPlan(rows, now, renewing).row;
+  return row ? { row, quote: planCancelQuote(row, rows, now) } : null;
+}
+
 /**
  * The user's plan (Free once it has ended), when it started and ends, and everything they got,
  * newest first. Null if there is no such user.
@@ -208,8 +316,12 @@ export async function getPlanSummary(userId: string, now = new Date()) {
   const paid = plan !== "free" && isPaidPlan(plan);
   const row = paid ? current.row : null;
   const cancelled = row?.cancelledAt != null;
-  const quote =
-    row && !cancelled ? cancelQuote(asPlanPurchase(row), now) : null;
+  let quote: CancelQuote | null = null;
+  if (row && !cancelled) {
+    const { parts: _parts, ...shown } = planCancelQuote(row, rows, now);
+    void _parts;
+    quote = shown;
+  }
   // Upgrades from the plan in use, with the credit for its unused months (none once cancelled).
   const credit =
     row && !cancelled ? upgradeCreditCents(asPlanPurchase(row), now) : 0;

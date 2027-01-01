@@ -3,16 +3,10 @@ import { Router, type Request, type Response } from "express";
 import { schoolName } from "../audit/details.js";
 import { recordActivity } from "../audit/log.js";
 import { requireAuth } from "../auth/require-auth.js";
-import {
-  FREE_LIMITS,
-  freeCanAdd,
-  freeSchoolSlugs,
-  maskSchool,
-  onFreePlan,
-} from "../plans/access.js";
+import { freeSchoolSlugs, maskSchool, onFreePlan } from "../plans/access.js";
+import { addOnFree, answerFreeAdd } from "../plans/free-list.js";
 import {
   listSavedSchools,
-  savedCount,
   saveSchool,
   unsaveSchool,
 } from "../saved/queries.js";
@@ -66,16 +60,10 @@ savedRouter.get("/", async (_req, res) => {
 savedRouter.put("/:slug", async (req, res) => {
   const { slug } = req.params;
   if (SLUG.test(slug) && onFreePlan(res.locals.user!)) {
-    const { count, saved } = await savedCount(userId(res), slug);
-    const ok = await freeCanAdd(res, slug, {
-      count,
-      has: saved,
-      limit: FREE_LIMITS.saved,
-      what: "save",
-    });
-    if (!ok) return;
-  }
-  if (!SLUG.test(slug) || !(await saveSchool(userId(res), slug))) {
+    // Free: counted and added under a per-user lock, so simultaneous saves can't pass the limit.
+    const added = await addOnFree("saved", userId(res), slug);
+    if (!answerFreeAdd(res, "saved", added)) return;
+  } else if (!SLUG.test(slug) || !(await saveSchool(userId(res), slug))) {
     res.status(404).json(NOT_FOUND);
     return;
   }

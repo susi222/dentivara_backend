@@ -10,8 +10,7 @@
 import type Stripe from "stripe";
 import { getPrisma } from "../db.js";
 import type { PaidPlan } from "../plans/catalog.js";
-import { asPlanPurchase, runningPlan, syncPlan } from "../plans/queries.js";
-import { cancelQuote } from "../plans/refunds.js";
+import { asPlanPurchase, cancelSummary, syncPlan } from "../plans/queries.js";
 import { CheckoutError } from "./common.js";
 import { stopRenewals } from "./renewals.js";
 import { getStripe } from "./stripe.js";
@@ -26,7 +25,7 @@ export type CancelResult = {
 };
 
 /** The Stripe payment an order was paid with (for a refund), or null. */
-async function paymentIntentOf(
+export async function paymentIntentOf(
   stripe: Stripe,
   order: {
     stripePaymentIntentId: string | null;
@@ -56,14 +55,15 @@ export async function cancelPlan(
   now = new Date(),
 ): Promise<CancelResult> {
   const prisma = getPrisma();
-  const row = await runningPlan(userId, now);
-  if (!row) {
+  const summary = await cancelSummary(userId, now);
+  if (!summary) {
     throw new CheckoutError(
       "You don't have a paid plan to cancel.",
       409,
       "no_plan",
     );
   }
+  const { row, quote } = summary;
   if (row.cancelledAt) {
     throw new CheckoutError(
       "This plan is already cancelled.",
@@ -72,7 +72,6 @@ export async function cancelPlan(
     );
   }
   const purchase = asPlanPurchase(row);
-  const quote = cancelQuote(purchase, now);
   if (
     options.expectedRefundCents !== undefined &&
     options.expectedRefundCents !== quote.refundCents
@@ -99,8 +98,9 @@ export async function cancelPlan(
     atPeriodEnd: purchase.item === "monthly",
   });
 
-  // 2. Cancel it once, and save the refund before asking Stripe.
-  const refund = await prisma.$transaction(async (tx) => {
+  // 2. Cancel it once, and save the refunds before asking Stripe: one per payment it comes
+  // from (an upgrade's refund can come partly from the payment for the plan it replaced).
+  const refunds = await prisma.$transaction(async (tx) => {
     const claimed = await tx.purchase.updateMany({
       where: { id: row.id, cancelledAt: null },
       data: {
@@ -115,64 +115,35 @@ export async function cancelPlan(
         "already_cancelled",
       );
     }
-    const saved =
-      quote.refundCents > 0 && row.orderId
-        ? await tx.refund.create({
-            data: {
-              orderId: row.orderId,
-              purchaseId: row.id,
-              amountCents: quote.refundCents,
-              byAdmin: options.byAdmin ?? false,
-            },
-            select: { id: true, orderId: true },
-          })
-        : null;
+    const saved = [];
+    for (const part of quote.parts) {
+      const created = await tx.refund.create({
+        data: {
+          orderId: part.orderId,
+          purchaseId: part.purchaseId,
+          amountCents: part.amountCents,
+          byAdmin: options.byAdmin ?? false,
+        },
+        select: { id: true },
+      });
+      saved.push({ id: created.id, ...part });
+    }
     await syncPlan(userId, now, tx);
     return saved;
   });
 
   // 3. Send the money back.
-  let refundStatus: string | null = null;
-  if (refund && stripe) {
-    try {
-      const order = await prisma.order.findUniqueOrThrow({
-        where: { id: refund.orderId },
-        select: { stripePaymentIntentId: true, stripeInvoiceId: true },
-      });
-      const paymentIntent = await paymentIntentOf(stripe, order);
-      if (!paymentIntent) throw new Error("No Stripe payment for this order.");
-      const sent = await stripe.refunds.create(
-        {
-          payment_intent: paymentIntent,
-          amount: quote.refundCents,
-          reason: "requested_by_customer",
-          metadata: { refundId: refund.id, purchaseId: row.id },
-        },
-        { idempotencyKey: `refund-${refund.id}` },
-      );
-      refundStatus = sent.status === "succeeded" ? "succeeded" : "pending";
-      if (sent.status === "failed" || sent.status === "canceled") {
-        refundStatus = "failed";
-      }
-      await prisma.refund.update({
-        where: { id: refund.id },
-        data: { stripeRefundId: sent.id, status: refundStatus },
-      });
-    } catch (error) {
-      refundStatus = "failed";
-      await prisma.refund.update({
-        where: { id: refund.id },
-        data: {
-          status: "failed",
-          failureMessage: (error instanceof Error
-            ? error.message
-            : String(error)
-          ).slice(0, 300),
-        },
-      });
-      console.error("Stripe refused a refund", error);
-    }
+  const statuses: string[] = [];
+  for (const refund of stripe ? refunds : []) {
+    statuses.push(await sendRefund(stripe!, refund));
   }
+  const refundStatus = !statuses.length
+    ? null
+    : statuses.includes("failed")
+      ? "failed"
+      : statuses.every((status) => status === "succeeded")
+        ? "succeeded"
+        : "pending";
 
   return {
     plan: purchase.item,
@@ -181,6 +152,60 @@ export async function cancelPlan(
     endsAt: quote.endsAt,
     fullRefund: quote.fullRefund,
   };
+}
+
+/** Sends one saved refund to Stripe and records how it went: succeeded, pending or failed. */
+async function sendRefund(
+  stripe: Stripe,
+  refund: {
+    id: string;
+    orderId: string;
+    purchaseId: string | null;
+    amountCents: number;
+  },
+): Promise<string> {
+  const prisma = getPrisma();
+  try {
+    const order = await prisma.order.findUniqueOrThrow({
+      where: { id: refund.orderId },
+      select: { stripePaymentIntentId: true, stripeInvoiceId: true },
+    });
+    const paymentIntent = await paymentIntentOf(stripe, order);
+    if (!paymentIntent) throw new Error("No Stripe payment for this order.");
+    const sent = await stripe.refunds.create(
+      {
+        payment_intent: paymentIntent,
+        amount: refund.amountCents,
+        reason: "requested_by_customer",
+        metadata: { refundId: refund.id, purchaseId: refund.purchaseId ?? "" },
+      },
+      { idempotencyKey: `refund-${refund.id}` },
+    );
+    const status =
+      sent.status === "failed" || sent.status === "canceled"
+        ? "failed"
+        : sent.status === "succeeded"
+          ? "succeeded"
+          : "pending";
+    await prisma.refund.update({
+      where: { id: refund.id },
+      data: { stripeRefundId: sent.id, status },
+    });
+    return status;
+  } catch (error) {
+    await prisma.refund.update({
+      where: { id: refund.id },
+      data: {
+        status: "failed",
+        failureMessage: (error instanceof Error
+          ? error.message
+          : String(error)
+        ).slice(0, 300),
+      },
+    });
+    console.error("Stripe refused a refund", error);
+    return "failed";
+  }
 }
 
 /** Stripe says a refund changed (it went through, or failed later): keeps our copy in step. */

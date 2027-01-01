@@ -107,9 +107,15 @@ adminRouter.get("/users/export", async (req, res) => {
 
 /** GET /api/admin/users/:id - one applicant's profile and applications | 404. */
 adminRouter.get("/users/:id", async (req, res) => {
-  const result = await getUser(String(req.params.id));
+  const id = String(req.params.id);
+  const result = await getUser(id);
   if (!result) {
-    res.status(404).json({ error: "User not found." });
+    // An applicant made admin since (an old link, an activity entry): super admins are told
+    // where the account is now instead of "doesn't exist" (QA Super Admin SP-02).
+    const role =
+      res.locals.user?.role === "super_admin" ? await userRole(id) : null;
+    const staffRole = role && !isPerson(role) ? role : undefined;
+    res.status(404).json({ error: "User not found.", staffRole });
     return;
   }
   const { profile } = result.user;

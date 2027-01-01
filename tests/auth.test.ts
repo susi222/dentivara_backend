@@ -26,6 +26,7 @@ const db = vi.hoisted(() => ({
     delete: vi.fn(),
   },
   $transaction: vi.fn(),
+  $executeRaw: vi.fn(),
   auditLog: {
     create: vi.fn(),
     count: vi.fn(),
@@ -92,7 +93,9 @@ beforeEach(() => {
   db.auditLog.findMany.mockResolvedValue([]);
   db.user.updateMany.mockResolvedValue({ count: 1 });
   sendEmail.mockResolvedValue(undefined);
-  db.$transaction.mockImplementation((ops: unknown[]) => Promise.all(ops));
+  db.$transaction.mockImplementation((arg: unknown) =>
+    typeof arg === "function" ? arg(db) : Promise.all(arg as unknown[]),
+  );
   db.emailVerificationCode.updateMany.mockResolvedValue({ count: 1 });
   db.emailVerificationCode.count.mockResolvedValue(0);
   db.pendingSignup.findUnique.mockResolvedValue(null);

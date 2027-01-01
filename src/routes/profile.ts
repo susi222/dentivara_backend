@@ -8,6 +8,7 @@ import { DUPLICATE_PHONE } from "../auth/phone.js";
 import { Prisma } from "../generated/prisma/client.js";
 import {
   PAID_PROFILE_FIELDS,
+  clearsPaidFieldsOnly,
   onFreePlan,
   upgradeRequired,
 } from "../plans/access.js";
@@ -41,7 +42,9 @@ profileRouter.patch("/", async (req, res) => {
   }
   if (
     onFreePlan(res.locals.user!) &&
-    Object.keys(parsed.data).some((key) => PAID_PROFILE_FIELDS.includes(key))
+    Object.keys(parsed.data).some((key) => PAID_PROFILE_FIELDS.includes(key)) &&
+    // Clearing what was entered on a paid plan is allowed; adding is not.
+    !clearsPaidFieldsOnly(parsed.data)
   ) {
     upgradeRequired(
       res,

@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   dentalSchool: { findMany: vi.fn(), findUnique: vi.fn() },
   savedSchool: { count: vi.fn(), createMany: vi.fn(), findMany: vi.fn() },
-  appliedSchool: { count: vi.fn() },
+  appliedSchool: { count: vi.fn(), createMany: vi.fn(), findMany: vi.fn() },
+  // Free adds run in a transaction under a per-user lock (src/plans/free-list.ts).
+  $transaction: vi.fn(),
+  $executeRaw: vi.fn(),
   user: { findUnique: vi.fn(), update: vi.fn() },
   purchase: {
     create: vi.fn(),
@@ -101,11 +104,20 @@ beforeEach(() => {
       args?.take ? OPEN.map((slug) => ({ slug })) : [...OPEN, LOCKED].map(card),
   );
   db.dentalSchool.findUnique.mockImplementation(
-    async ({ where }: { where: { slug: string } }) => card(where.slug),
+    async ({ where }: { where: { slug: string } }) => ({
+      ...card(where.slug),
+      id: `id-${where.slug}`,
+    }),
+  );
+  db.$transaction.mockImplementation(async (fn: (tx: typeof db) => unknown) =>
+    fn(db),
   );
   db.savedSchool.count.mockResolvedValue(0);
   db.savedSchool.createMany.mockResolvedValue({ count: 1 });
   db.appliedSchool.count.mockResolvedValue(0);
+  db.appliedSchool.createMany.mockResolvedValue({ count: 1 });
+  db.savedSchool.findMany.mockResolvedValue([]);
+  db.appliedSchool.findMany.mockResolvedValue([]);
   db.subscription.findMany.mockResolvedValue([]);
   db.subscription.findFirst.mockResolvedValue(null);
 });
@@ -197,13 +209,18 @@ describe("Free plan limits", () => {
   });
 
   it("saves up to 2 open schools", async () => {
-    db.savedSchool.count.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+    // The schools already on the user's list (read under the lock).
+    const held = (...slugs: string[]) =>
+      slugs.map((slug) => ({ schoolId: `id-${slug}` }));
+    db.savedSchool.findMany.mockResolvedValueOnce(held("x-school"));
     const second = await request(app)
       .put("/api/saved/a-school")
       .set("Cookie", cookie);
     expect(second.status).toBe(204);
+    // Counted and added under the user's lock, so simultaneous saves can't pass the limit.
+    expect(db.$executeRaw).toHaveBeenCalled();
 
-    db.savedSchool.count.mockResolvedValueOnce(2).mockResolvedValueOnce(0);
+    db.savedSchool.findMany.mockResolvedValueOnce(held("x-school", "a-school"));
     const third = await request(app)
       .put("/api/saved/b-school")
       .set("Cookie", cookie);
@@ -211,7 +228,7 @@ describe("Free plan limits", () => {
     expect(third.body.error).toMatch(/up to 2 schools/);
 
     // Saving one that is already saved again is harmless.
-    db.savedSchool.count.mockResolvedValueOnce(2).mockResolvedValueOnce(1);
+    db.savedSchool.findMany.mockResolvedValueOnce(held("x-school", "a-school"));
     const again = await request(app)
       .put("/api/saved/a-school")
       .set("Cookie", cookie);
@@ -229,7 +246,10 @@ describe("Free plan limits", () => {
   });
 
   it("tracks up to 2 schools in Apply & Track", async () => {
-    db.appliedSchool.count.mockResolvedValueOnce(2).mockResolvedValueOnce(0);
+    db.appliedSchool.findMany.mockResolvedValueOnce([
+      { schoolId: "id-a-school" },
+      { schoolId: "id-b-school" },
+    ]);
     const res = await request(app)
       .put("/api/applications/c-school")
       .set("Cookie", cookie);
@@ -278,6 +298,27 @@ describe("Free plan limits", () => {
       .set("Cookie", cookie)
       .send({ toeflStatus: "done" });
     expect(paid.status).toBe(200);
+  });
+
+  it("lets Free clear TOEFL and other paid fields entered while paid, but not set them", async () => {
+    const send = (body: object) =>
+      request(app).patch("/api/profile").set("Cookie", cookie).send(body);
+    const cleared = await send({
+      toeflStatus: "not_started",
+      toeflIbtScore: null,
+      lettersCount: 0,
+      caapidToefl: false,
+    });
+    const emptied = await send({ toeflIbtScore: "" });
+    const lowered = await send({ toeflStatus: "preparing" });
+    const mixed = await send({ toeflStatus: "not_started", toeflIbtScore: 90 });
+    expect([
+      cleared.status,
+      emptied.status,
+      lowered.status,
+      mixed.status,
+    ]).toEqual([200, 200, 402, 402]);
+    expect(updateProfile).toHaveBeenCalledTimes(2);
   });
 
   it("has no limits for staff", async () => {

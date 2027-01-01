@@ -17,6 +17,7 @@ import {
   type PaidPlan,
 } from "../plans/catalog.js";
 import { asPlanPurchase, runningPlan, syncPlan } from "../plans/queries.js";
+import { paymentIntentOf } from "./cancel.js";
 import {
   UPGRADES,
   upgradeCreditCents,
@@ -86,6 +87,22 @@ function upgradeFromCredit(
   return upgradeCreditCents(asPlanPurchase(current), now);
 }
 
+/** How many payment pages one account can open: a handful per 10 minutes, and per day. */
+export const CHECKOUT_LIMITS = [
+  {
+    max: 5,
+    windowMs: 10 * 60 * 1000,
+    message:
+      "You've opened the payment page several times in a few minutes. Please wait 10 minutes and try again.",
+  },
+  {
+    max: 20,
+    windowMs: 24 * 60 * 60 * 1000,
+    message:
+      "You've opened the payment page many times today. Please try again tomorrow, or contact us.",
+  },
+] as const;
+
 /**
  * Starts a checkout: saves the order (prices frozen) and opens a Stripe payment page for it.
  * Returns the page's address. Any of the user's earlier unpaid payment pages are closed, so
@@ -136,108 +153,141 @@ export async function startCheckout(
   const renewing = wantsRenewal && !upgradeFrom;
   const keepCard = wantsRenewal && upgradeFrom !== null;
 
-  // Close the user's earlier payment pages that weren't paid.
-  const open = await prisma.order.findMany({
-    where: {
-      userId: user.id,
-      status: "pending",
-      stripeSessionId: { not: null },
-    },
-    select: { id: true, stripeSessionId: true },
-  });
-  for (const order of open) {
-    try {
-      await stripe.checkout.sessions.expire(order.stripeSessionId!);
-    } catch {
-      // Already paid, closed or gone: the webhook (or the next look) settles it.
-    }
-  }
-
-  const { testMode } = paymentsConfig();
-  const order = await prisma.order.create({
-    data: {
-      userId: user.id,
-      email: user.email,
-      totalCents: lines.reduce((sum, line) => sum + line.priceCents, 0),
-      testMode,
-      ...(upgradeFrom &&
-        plan && {
-          upgradeFromId: upgradeFrom.id,
-          creditCents: Math.min(
-            upgradeFromCredit(upgradeFrom, now),
-            PLANS[plan].priceCents,
-          ),
-          renewAfterPaid: keepCard,
-        }),
-      items: { create: lines },
-    },
-    select: { id: true },
-  });
-
-  let session: Stripe.Checkout.Session;
+  // One checkout at a time per user: a second one started at the same instant (two tabs)
+  // waits, then closes the first one's payment page, so only one page can ever be paid.
+  // The order is saved in the same step: if anything fails, no order is left behind, and a
+  // payment page already opened for it is closed.
+  let opened: string | null = null;
   try {
-    session = await stripe.checkout.sessions.create(
-      {
-        // Prices are in US dollars and everyone pays in US dollars, wherever they are (no
-        // local-currency option): a card from another country is converted by its own bank.
-        adaptive_pricing: { enabled: false },
-        // Their Stripe customer record once they have one (so a saved card stays with them).
-        ...(account.stripeCustomerId
-          ? { customer: account.stripeCustomerId }
-          : { customer_email: user.email }),
-        client_reference_id: order.id,
-        metadata: { orderId: order.id },
-        ...(renewing
-          ? {
-              mode: "subscription" as const,
-              subscription_data: {
-                metadata: { orderId: order.id, userId: user.id, plan: plan! },
-              },
-            }
-          : {
-              mode: "payment" as const,
-              payment_intent_data: {
-                metadata: { orderId: order.id },
-                // Keep the card for the upgraded plan's renewal.
-                ...(keepCard && { setup_future_usage: "off_session" as const }),
-              },
-              ...(!account.stripeCustomerId && {
-                customer_creation: "always" as const,
-              }),
-            }),
-        line_items: lines.map((line) => ({
-          quantity: 1,
-          price_data: {
-            currency: "usd",
-            unit_amount: line.priceCents,
-            product_data: { name: line.name },
-            // The renewing plan is charged again every month or year; services once.
-            ...(renewing &&
-              isPaidPlan(line.item) && {
-                recurring: { interval: renewalInterval(line.item) },
-              }),
+    return await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`checkout:${user.id}`}))`;
+        // A few payment pages at a time: someone testing stolen cards would open a new page
+        // every 10 cards (Stripe closes one after that). Counted under the lock, so parallel
+        // requests can't all slip through (QA Payments PY-02).
+        for (const limit of CHECKOUT_LIMITS) {
+          const recent = await tx.order.count({
+            where: {
+              userId: user.id,
+              createdAt: { gte: new Date(now.getTime() - limit.windowMs) },
+            },
+          });
+          if (recent >= limit.max) {
+            throw new CheckoutError(limit.message, 429, "too_many_checkouts");
+          }
+        }
+        // Close the user's earlier payment pages that weren't paid.
+        const open = await tx.order.findMany({
+          where: {
+            userId: user.id,
+            status: "pending",
+            stripeSessionId: { not: null },
           },
-        })),
-        expires_at: Math.floor(now.getTime() / 1000) + CHECKOUT_MINUTES * 60,
-        success_url: `${env.APP_URL}/plan?order=${order.id}&paid=1`,
-        cancel_url: `${env.APP_URL}/plan?order=${order.id}&cancelled=1`,
-        // Shown by Stripe next to its Pay button: stay put until DentiVara opens again.
-        custom_text: { submit: { message: CHECKOUT_NOTE } },
+          select: { id: true, stripeSessionId: true },
+        });
+        for (const order of open) {
+          try {
+            await stripe.checkout.sessions.expire(order.stripeSessionId!);
+          } catch {
+            // Already paid, closed or gone: the webhook (or the next look) settles it.
+          }
+        }
+
+        const { testMode } = paymentsConfig();
+        const order = await tx.order.create({
+          data: {
+            userId: user.id,
+            email: user.email,
+            totalCents: lines.reduce((sum, line) => sum + line.priceCents, 0),
+            testMode,
+            ...(upgradeFrom &&
+              plan && {
+                upgradeFromId: upgradeFrom.id,
+                creditCents: Math.min(
+                  upgradeFromCredit(upgradeFrom, now),
+                  PLANS[plan].priceCents,
+                ),
+                renewAfterPaid: keepCard,
+              }),
+            items: { create: lines },
+          },
+          select: { id: true },
+        });
+
+        // If this fails, the order is undone with the transaction.
+        const session = await stripe.checkout.sessions.create(
+          {
+            // Prices are in US dollars and everyone pays in US dollars, wherever they are (no
+            // local-currency option): a card from another country is converted by its own bank.
+            adaptive_pricing: { enabled: false },
+            // Their Stripe customer record once they have one (so a saved card stays with them).
+            ...(account.stripeCustomerId
+              ? { customer: account.stripeCustomerId }
+              : { customer_email: user.email }),
+            client_reference_id: order.id,
+            metadata: { orderId: order.id },
+            ...(renewing
+              ? {
+                  mode: "subscription" as const,
+                  subscription_data: {
+                    metadata: {
+                      orderId: order.id,
+                      userId: user.id,
+                      plan: plan!,
+                    },
+                  },
+                }
+              : {
+                  mode: "payment" as const,
+                  payment_intent_data: {
+                    metadata: { orderId: order.id },
+                    // Keep the card for the upgraded plan's renewal.
+                    ...(keepCard && {
+                      setup_future_usage: "off_session" as const,
+                    }),
+                  },
+                  ...(!account.stripeCustomerId && {
+                    customer_creation: "always" as const,
+                  }),
+                }),
+            line_items: lines.map((line) => ({
+              quantity: 1,
+              price_data: {
+                currency: "usd",
+                unit_amount: line.priceCents,
+                product_data: { name: line.name },
+                // The renewing plan is charged again every month or year; services once.
+                ...(renewing &&
+                  isPaidPlan(line.item) && {
+                    recurring: { interval: renewalInterval(line.item) },
+                  }),
+              },
+            })),
+            expires_at:
+              Math.floor(now.getTime() / 1000) + CHECKOUT_MINUTES * 60,
+            success_url: `${env.APP_URL}/plan?order=${order.id}&paid=1`,
+            cancel_url: `${env.APP_URL}/plan?order=${order.id}&cancelled=1`,
+            // Shown by Stripe next to its Pay button: stay put until DentiVara opens again.
+            custom_text: { submit: { message: CHECKOUT_NOTE } },
+          },
+          { idempotencyKey: `checkout-${order.id}` },
+        );
+        opened = session.id;
+        await tx.order.update({
+          where: { id: order.id },
+          data: { stripeSessionId: session.id },
+        });
+        return { orderId: order.id, url: session.url! };
       },
-      { idempotencyKey: `checkout-${order.id}` },
+      // Stripe answers in a second or two; a user's second checkout waits for the first.
+      { maxWait: 15_000, timeout: 30_000 },
     );
   } catch (error) {
-    await prisma.order.update({
-      where: { id: order.id },
-      data: { status: "expired" },
-    });
+    if (opened) {
+      await stripe.checkout.sessions.expire(opened).catch(() => undefined);
+    }
     throw error;
   }
-  await prisma.order.update({
-    where: { id: order.id },
-    data: { stripeSessionId: session.id },
-  });
-  return { orderId: order.id, url: session.url! };
 }
 
 /** The card brand and last 4 digits of a payment, if Stripe has them. */
@@ -322,6 +372,24 @@ export async function fulfilCheckout(
   const invoiceId = idOf(session.invoice);
   const plan = order.items.map((line) => line.item).find(isPaidPlan);
   const given = await prisma.$transaction(async (tx) => {
+    // A plan paid while another plan is already running (two payment pages open at once, both
+    // paid): nothing is given, and the payment is refunded in full below. Payments for one
+    // user's plans are checked one at a time, so two arriving together can't both pass.
+    if (plan && order.userId) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`plan:${order.userId}`}))`;
+      const running = await runningPlan(order.userId, now, tx);
+      if (running && running.id !== order.upgradeFromId) {
+        const setAside = await tx.order.updateMany({
+          where: { id: order.id, status: { in: ["pending", "expired"] } },
+          data: {
+            status: "review",
+            stripePaymentIntentId: paymentIntentId,
+            stripeInvoiceId: invoiceId,
+          },
+        });
+        return setAside.count > 0 ? ("duplicate" as const) : false;
+      }
+    }
     // Only one caller can move it from unpaid to paid.
     const claimed = await tx.order.updateMany({
       where: { id: order.id, status: { in: ["pending", "expired"] } },
@@ -401,6 +469,13 @@ export async function fulfilCheckout(
     return true;
   });
   if (!given) return { result: "already" };
+  if (given === "duplicate") {
+    const refunded = await refundDuplicate(order, subscriptionId);
+    return {
+      result: "review",
+      detail: `Order ${order.id}: a second plan payment while a plan was already running. Nothing given; ${money(order.totalCents)} refund ${refunded}.`,
+    };
+  }
   if (order.upgradeFromId && order.userId) {
     await afterUpgrade(order, session, customerId, plan, now);
   }
@@ -410,6 +485,66 @@ export async function fulfilCheckout(
     userId: order.userId,
     detail: `${names}: ${money(order.totalCents)}${order.testMode ? " (test)" : ""}`,
   };
+}
+
+/**
+ * Gives back a whole payment that bought nothing (a second plan while one was running): stops
+ * its renewal, if it started one, and refunds the full amount to the card. Returns the refund's
+ * status. A refund Stripe refuses stays "failed" for a super admin to follow up.
+ */
+async function refundDuplicate(
+  order: { id: string; totalCents: number },
+  subscriptionId: string | null,
+): Promise<string> {
+  const prisma = getPrisma();
+  const stripe = getStripe();
+  const refund = await prisma.refund.create({
+    data: { orderId: order.id, amountCents: order.totalCents },
+    select: { id: true },
+  });
+  if (!stripe) return "pending";
+  try {
+    if (subscriptionId) await stripe.subscriptions.cancel(subscriptionId);
+    const saved = await prisma.order.findUniqueOrThrow({
+      where: { id: order.id },
+      select: { stripePaymentIntentId: true, stripeInvoiceId: true },
+    });
+    const paymentIntent = await paymentIntentOf(stripe, saved);
+    if (!paymentIntent) throw new Error("No Stripe payment for this order.");
+    const sent = await stripe.refunds.create(
+      {
+        payment_intent: paymentIntent,
+        amount: order.totalCents,
+        reason: "duplicate",
+        metadata: { refundId: refund.id, orderId: order.id },
+      },
+      { idempotencyKey: `refund-${refund.id}` },
+    );
+    const status =
+      sent.status === "succeeded"
+        ? "succeeded"
+        : sent.status === "failed" || sent.status === "canceled"
+          ? "failed"
+          : "pending";
+    await prisma.refund.update({
+      where: { id: refund.id },
+      data: { stripeRefundId: sent.id, status },
+    });
+    return status;
+  } catch (error) {
+    await prisma.refund.update({
+      where: { id: refund.id },
+      data: {
+        status: "failed",
+        failureMessage: (error instanceof Error
+          ? error.message
+          : String(error)
+        ).slice(0, 300),
+      },
+    });
+    console.error("Could not refund a second plan payment", error);
+    return "failed";
+  }
 }
 
 /**

@@ -3,6 +3,7 @@ import {
   ADMIN_PAGE_SIZE,
   pageOfUsers,
   userListQuery,
+  phoneDigits,
   userWhere,
 } from "../src/admin/list-options";
 
@@ -129,6 +130,31 @@ describe("database filters", () => {
       role: { in: ["user", "doctor_instructor", "general_instructor"] },
       appliedSchools: { none: {} },
     });
+  });
+
+  it("finds a person by phone, typed with or without +, spaces or the country code", () => {
+    const byPhone = (digits: string) => ({
+      role: { in: ["user", "doctor_instructor", "general_instructor"] },
+      OR: [
+        { firstName: { contains: digits, mode: "insensitive" } },
+        { lastName: { contains: digits, mode: "insensitive" } },
+        { email: { contains: digits, mode: "insensitive" } },
+        { phoneKey: { contains: digits } },
+      ],
+    });
+    expect(userWhere({ q: "+1 201 555 0125" }, now)).toEqual(
+      byPhone("12015550125"),
+    );
+    expect(userWhere({ q: "12015550125" }, now)).toEqual(
+      byPhone("12015550125"),
+    );
+    expect(userWhere({ q: "(201) 555-0125" }, now)).toEqual(
+      byPhone("2015550125"),
+    );
+    // Not a phone: words, or too few digits.
+    expect(phoneDigits("test_dv_042")).toBeNull();
+    expect(phoneDigits("042")).toBeNull();
+    expect(phoneDigits("Priya 9876")).toBeNull();
   });
 
   it("finds a person by full name: every word must match a name or the email", () => {

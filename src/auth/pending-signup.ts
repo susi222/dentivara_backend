@@ -74,13 +74,16 @@ export async function startSignup(
   const code = newCode();
   const expiresAt = new Date(now.getTime() + PENDING_SIGNUP_TTL_MS);
   const id = randomBytes(16).toString("hex");
-  await prisma.$transaction([
-    prisma.pendingSignup.deleteMany({
+  // The same sign-up sent twice at once (a double click): one after the other, so the second
+  // replaces the first instead of failing on the unique email (it answered 500 before).
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`signup:${details.email}`}))`;
+    await tx.pendingSignup.deleteMany({
       where: {
         OR: [{ email: details.email }, { phoneKey: details.phoneKey }],
       },
-    }),
-    prisma.pendingSignup.create({
+    });
+    await tx.pendingSignup.create({
       data: {
         ...details,
         id,
@@ -91,8 +94,8 @@ export async function startSignup(
         createdAt: now,
         expiresAt,
       },
-    }),
-  ]);
+    });
+  });
   setSignupCookie(res, token, expiresAt);
   return code;
 }

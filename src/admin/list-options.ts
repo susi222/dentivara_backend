@@ -63,15 +63,34 @@ function matchWord(word: string): Prisma.UserWhereInput[] {
   ];
 }
 
+/**
+ * The digits of a search that looks like a phone number ("+1 201 555 0125", "2015550125"):
+ * only digits, spaces, "+", "-", "." and brackets, with at least 4 digits. Otherwise null.
+ */
+export function phoneDigits(q: string | undefined): string | null {
+  const value = q?.trim() ?? "";
+  if (!/^[\d\s+().-]+$/.test(value)) return null;
+  const digits = value.replace(/\D/g, "");
+  return digits.length >= 4 ? digits : null;
+}
+
 /** The filters the database can apply (everything except readiness, which is worked out). */
 export function userWhere(
   options: UserListOptions,
   now = new Date(),
 ): Prisma.UserWhereInput {
-  const words = options.q?.trim().split(/\s+/).filter(Boolean) ?? [];
+  const phone = phoneDigits(options.q);
+  const words = phone
+    ? []
+    : (options.q?.trim().split(/\s+/).filter(Boolean) ?? []);
   return {
     // Applicants and instructors: admin accounts are listed on the Admins page.
     role: options.role ?? { in: [...PEOPLE_ROLES] },
+    // A phone number, with or without the country code, spaces or "+": matched on the stored
+    // digits (User.phoneKey is "+" and the digits). Names and emails with those digits too.
+    ...(phone && {
+      OR: [...matchWord(phone), { phoneKey: { contains: phone } }],
+    }),
     // Each word must match the first name, last name or email, so a full name
     // ("Priya Shah") finds the person too.
     ...(words.length === 1 && { OR: matchWord(words[0]) }),

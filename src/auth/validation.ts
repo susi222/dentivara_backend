@@ -174,7 +174,7 @@ export const registerSchema = z
       .string()
       .min(1, { error: "Please confirm your password." }),
     acceptTerms,
-    // The optional emails box (tips and updates): ticked on the form to start with; an unticked
+    // The optional emails box (tips and updates): unticked on the form to start with; an unticked
     // box sends nothing, which means off.
     marketingEmails: z
       .unknown()

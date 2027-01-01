@@ -27,6 +27,7 @@ const db = vi.hoisted(() => ({
     updateMany: vi.fn(),
   },
   order: {
+    count: vi.fn(),
     findMany: vi.fn(),
     findUnique: vi.fn(),
     findFirst: vi.fn(),
@@ -38,6 +39,7 @@ const db = vi.hoisted(() => ({
   paymentAttempt: { createMany: vi.fn(), create: vi.fn() },
   stripeEvent: { findUnique: vi.fn(), createMany: vi.fn(), update: vi.fn() },
   $transaction: vi.fn(),
+  $executeRaw: vi.fn(),
 }));
 vi.mock("../src/db", () => ({ getPrisma: () => db }));
 
@@ -149,6 +151,7 @@ beforeEach(() => {
   db.$transaction.mockImplementation(async (arg: unknown) =>
     typeof arg === "function" ? arg(db) : Promise.all(arg as unknown[]),
   );
+  db.order.count.mockResolvedValue(0);
   db.user.findUnique.mockResolvedValue({
     plan: "free",
     planExpiresAt: null,
@@ -311,7 +314,7 @@ describe("POST /api/payments/checkout", () => {
     expect(db.order.create).not.toHaveBeenCalled();
   });
 
-  it("closes the order if Stripe can't open the page", async () => {
+  it("leaves no order behind if Stripe can't open the page", async () => {
     stripeApi.checkout.sessions.create.mockRejectedValue(new Error("down"));
     vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await request(app)
@@ -319,10 +322,35 @@ describe("POST /api/payments/checkout", () => {
       .set("Cookie", cookie)
       .send({ items: ["documents"] });
     expect(res.status).toBe(500);
-    expect(db.order.update).toHaveBeenCalledWith({
-      where: { id: "ord1" },
-      data: { status: "expired" },
-    });
+    // The order is saved in the checkout's transaction, so the error undoes it.
+    expect(db.$transaction).toHaveBeenCalled();
+    expect(db.order.update).not.toHaveBeenCalled();
+  });
+
+  it("limits how many payment pages one account opens (card testing)", async () => {
+    // 5 in the last 10 minutes already.
+    db.order.count.mockResolvedValueOnce(5);
+    const res = await request(app)
+      .post("/api/payments/checkout")
+      .set("Cookie", cookie)
+      .send({ items: ["documents"] });
+    expect(res.status).toBe(429);
+    expect(res.body.code).toBe("too_many_checkouts");
+    expect(res.body.error).toMatch(/wait 10 minutes/);
+    expect(db.order.create).not.toHaveBeenCalled();
+    expect(stripeApi.checkout.sessions.create).not.toHaveBeenCalled();
+    // Counted for this account only.
+    expect(db.order.count.mock.calls[0]![0].where.userId).toBe("u1");
+  });
+
+  it("takes one checkout at a time per user, so two tabs can't both open a payment page", async () => {
+    await request(app)
+      .post("/api/payments/checkout")
+      .set("Cookie", cookie)
+      .send({ items: ["documents"] });
+    const lock = db.$executeRaw.mock.calls[0]!;
+    expect(String(lock[0])).toContain("pg_advisory_xact_lock");
+    expect(lock.slice(1)).toEqual(["checkout:u1"]);
   });
 
   it("needs a signed-in user", async () => {

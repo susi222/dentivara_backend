@@ -7,12 +7,10 @@ import {
   listApplications,
   readinessForSchool,
   removeApplication,
-  trackedCount,
   updateApplication,
 } from "../applications/queries.js";
+import { addOnFree, answerFreeAdd } from "../plans/free-list.js";
 import {
-  FREE_LIMITS,
-  freeCanAdd,
   freeSchoolSlugs,
   LOCKED_SCHOOL,
   maskSchool,
@@ -72,16 +70,13 @@ applicationsRouter.get("/", async (_req, res) => {
 applicationsRouter.put("/:slug", async (req, res) => {
   const { slug } = req.params;
   if (SLUG.test(slug) && onFreePlan(res.locals.user!)) {
-    const { count, tracked } = await trackedCount(signedInUserId(res), slug);
-    const ok = await freeCanAdd(res, slug, {
-      count,
-      has: tracked,
-      limit: FREE_LIMITS.tracked,
-      what: "track",
-    });
-    if (!ok) return;
-  }
-  if (!SLUG.test(slug) || !(await addApplication(signedInUserId(res), slug))) {
+    // Free: counted and added under a per-user lock, so simultaneous adds can't pass the limit.
+    const added = await addOnFree("tracked", signedInUserId(res), slug);
+    if (!answerFreeAdd(res, "tracked", added)) return;
+  } else if (
+    !SLUG.test(slug) ||
+    !(await addApplication(signedInUserId(res), slug))
+  ) {
     res.status(404).json(NOT_FOUND);
     return;
   }
