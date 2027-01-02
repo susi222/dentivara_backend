@@ -911,9 +911,9 @@ describe("login attempt limits", () => {
     });
   });
 
-  it("locks an IP address after 20 failed sign-ins for any emails", async () => {
+  it("locks an IP address after 100 failed sign-ins for any emails", async () => {
     db.auditLog.count.mockImplementation(({ where }) =>
-      Promise.resolve(where.ip ? 20 : 0),
+      Promise.resolve(where.ip ? 100 : 0),
     );
     const res = await request(app).post("/api/auth/login").send(credentials);
     expect(res.status).toBe(429);
@@ -922,7 +922,7 @@ describe("login attempt limits", () => {
 
   it("lets admins in below the limits", async () => {
     db.auditLog.findMany.mockResolvedValue(failures(4));
-    db.auditLog.count.mockResolvedValue(19);
+    db.auditLog.count.mockResolvedValue(99);
     db.user.findUnique.mockResolvedValue({
       ...userRow,
       role: "admin",

@@ -296,7 +296,7 @@ async function checkCredentials(body: unknown) {
  *   nothing changes until they choose. A 15-minute session is set that only POST
  *   /api/auth/keep-account accepts; logging out (or doing nothing) leaves the deletion as it is.
  * | 429 { message, code: "locked" } during a timed lock (3 failures: 5 minutes, 5 failures:
- *   10 minutes; or 20 failures from the IP in 15 minutes)
+ *   10 minutes; or 100 failures from the IP in 15 minutes)
  * | 429 { message, code: "account_locked" } from the 9th failure on: the account stays locked
  *   until its password is reset or a super admin unlocks it, and the owner is emailed once.
  * Locks are checked before the password, and answered the same way for every email (staff,

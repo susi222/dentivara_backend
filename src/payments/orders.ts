@@ -217,9 +217,11 @@ export async function startCheckout(
         // If this fails, the order is undone with the transaction.
         const session = await stripe.checkout.sessions.create(
           {
-            // Prices are in US dollars and everyone pays in US dollars, wherever they are (no
-            // local-currency option): a card from another country is converted by its own bank.
-            adaptive_pricing: { enabled: false },
+            // Prices are set in US dollars, but Stripe's page shows them in the payer's own
+            // currency (rupees in India) and charges that, at a rate fixed for the payment
+            // (Stripe "Adaptive Pricing"). The session, refunds and our records stay in US
+            // dollars: Stripe converts refunds back at the same rate.
+            adaptive_pricing: { enabled: true },
             // Their Stripe customer record once they have one (so a saved card stays with them).
             ...(account.stripeCustomerId
               ? { customer: account.stripeCustomerId }

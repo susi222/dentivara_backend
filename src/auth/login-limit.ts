@@ -18,8 +18,13 @@ export const ACCOUNT_LOCK_FAILURES = 9;
  * and only this far back.
  */
 export const FAILURE_MEMORY_MS = 24 * 60 * 60 * 1000;
-/** Failed sign-ins from one IP address (any emails) within IP_WINDOW_MS before it is locked. */
-export const MAX_FAILURES_PER_IP = 20;
+/**
+ * Failed sign-ins from one IP address (any emails) within IP_WINDOW_MS before it is locked.
+ * High on purpose: many people share one address (college or coaching Wi-Fi, mobile data in
+ * India), so only someone guessing across many accounts reaches it; each account has its
+ * own lock (QA Security 2, bug 13).
+ */
+export const MAX_FAILURES_PER_IP = 100;
 export const IP_WINDOW_MS = 15 * 60 * 1000;
 
 /** The activity log entries that count as failed sign-ins. */

@@ -1,9 +1,12 @@
 /** Small pieces shared by checkout, renewals and cancelling. */
 import { PLANS, type PaidPlan } from "../plans/catalog.js";
 
-/** Whether a plan renews automatically unless the user changes it: Monthly yes, the rest no. */
+/**
+ * Whether a plan renews automatically unless the user changes it: none do. Renewal is always
+ * the user's own choice, never a box ticked for them (QA bug 36).
+ */
 export const RENEWS_BY_DEFAULT: Record<PaidPlan, boolean> = {
-  monthly: true,
+  monthly: false,
   yearly: false,
   pro: false,
   premium: false,

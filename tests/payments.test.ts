@@ -258,8 +258,8 @@ describe("POST /api/payments/checkout", () => {
       // Pro doesn't renew unless asked: a one-time payment.
       mode: "payment",
       customer_creation: "always",
-      // Everyone pays in US dollars.
-      adaptive_pricing: { enabled: false },
+      // Stripe shows the price in the payer's own currency (rupees in India).
+      adaptive_pricing: { enabled: true },
       customer_email: "asha@example.com",
       metadata: { orderId: "ord1" },
       payment_intent_data: { metadata: { orderId: "ord1" } },
@@ -591,11 +591,22 @@ describe("GET /api/payments/orders/:id", () => {
 });
 
 describe("plans that renew automatically", () => {
-  it("renews Monthly by default: Stripe charges the card every month", async () => {
+  it("doesn't renew Monthly unless asked (QA bug 36)", async () => {
     const res = await request(app)
       .post("/api/payments/checkout")
       .set("Cookie", cookie)
-      .send({ items: ["monthly", "documents"] });
+      .send({ items: ["monthly"] });
+    expect(res.status).toBe(200);
+    const [params] = stripeApi.checkout.sessions.create.mock.calls[0];
+    expect(params.mode).toBe("payment");
+    expect(params.line_items[0].price_data).not.toHaveProperty("recurring");
+  });
+
+  it("renews Monthly when asked: Stripe charges the card every month", async () => {
+    const res = await request(app)
+      .post("/api/payments/checkout")
+      .set("Cookie", cookie)
+      .send({ items: ["monthly", "documents"], renew: true });
     expect(res.status).toBe(200);
     const [params] = stripeApi.checkout.sessions.create.mock.calls[0];
     expect(params).toMatchObject({
